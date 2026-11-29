@@ -9,7 +9,9 @@ captures/
 .cxx/
 *.apk
 *.aab
+*.jks
 *.keystore
+keystore/
 keystore.properties
 tools/__pycache__/
 .kotlin/

@@ -24,7 +24,7 @@ data class SettingsUiState(
     val logs: List<String> = emptyList(),
     val notice: String? = null,
     val cores: Int = 8,
-    val versionName: String = "0.1.0",
+    val versionName: String = BuildConfig.VERSION_NAME,
     val commit: String = "dev",
     val abi: Int = 1,
     /** The open wallet's primary address, for the AUTO payout row. */
