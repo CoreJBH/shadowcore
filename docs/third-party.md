@@ -4,7 +4,10 @@ ShadowCore is GPL-3.0 because it links XMRig. The rest of the stack:
 
 | Component | License | Use |
 |---|---|---|
-| XMRig 6.27.0 (`libxmrig.so`, engine side) | GPL-3.0 | RandomX mining engine |
+| XMRig 6.27.0 (`libxmrig.so`, engine side) | GPL-3.0 | RandomX mining engine; source and build scripts in `native/` |
+| libuv 1.44.2 (static, inside `libxmrig.so`) | MIT | event loop, sockets |
+| OpenSSL 3.5.4 (static, inside `libxmrig.so`) | Apache-2.0 | stratum TLS |
+| RapidJSON (vendored in XMRig) | MIT / BSD-3-Clause | engine JSON |
 | AndroidX / Jetpack Compose | Apache-2.0 | UI, lifecycle, DataStore |
 | Kotlin, kotlinx.coroutines | Apache-2.0 | language and concurrency |
 | OkHttp / Okio | Apache-2.0 | monerod JSON-RPC, price and fallback HTTP |

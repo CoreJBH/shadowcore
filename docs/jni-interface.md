@@ -109,18 +109,33 @@ and the app shows `INTERPRETER` (mode 1) or `BLOCKED` (mode 2) instead of `JIT`.
 
 ## 7. Packaging
 
-Two engine builds exist and cannot coexist in one APK (different ABI):
+The APK ships one native library: `app/src/main/jniLibs/arm64-v8a/libxmrig.so`
+(8,294,952 B, SHA-256 `b8b2621758fdc6306baeab9464bf473df196f4f3f02dba888e81c111476c0b81`,
+RandomX + Argon2 with OpenSSL TLS, every `LOAD` at 16 KB). Its source, patches and build
+scripts are in `native/` (GPLv3 — see `native/README.md`).
 
-| Build | Size | Use |
-|---|---|---|
-| `libxmrig.so` notls | ~2.0 MiB | plaintext stratum (the default posture) |
-| `libxmrig.so` with TLS | ~8.7 MiB | `stratum+ssl` pools |
+`app/build.gradle.kts` pins `ndk { abiFilters += "arm64-v8a" }` and
+`packaging { jniLibs { useLegacyPackaging = false } }`: the library stays uncompressed in
+the APK, so a 16 KB-page device maps it straight from the zip and
+`zipalign -c -P 16 4` can verify the entry.
 
-Place the chosen file at `app/src/main/jniLibs/arm64-v8a/libxmrig.so`. The app passes
-`stratum+tcp://` or `stratum+ssl://` according to SETTINGS; a notls build with an ssl URL
-will refuse to connect with a clear error. A future build variant will ship both.
+A `06-notls.sh` variant (2.1 MiB) exists for size. XMRig built without TLS ignores the
+`stratum+ssl://` scheme and sends the login in plaintext to that port, so a notls build
+fails at the pool instead of refusing locally: ship it only together with a build flag
+that also removes the TLS switch from SETTINGS.
 
-## 8. Verification
+## 8. Pool TLS authentication
+
+`WITH_TLS=ON` buys encryption, not authentication. XMRig's stratum client does not verify
+the certificate chain: `Client::Tls::verify()` compares the server certificate's SHA-256
+with the pool's `tls-fingerprint` key and accepts **any** certificate when that key is
+absent. The seven-argument `nativeStart` has no fingerprint parameter and the bridge
+writes no such key, so in M0 a TLS pool is encrypted but unauthenticated. `SSL_CERT_FILE`
+is inert here — the engine never loads an OpenSSL default verify path. Pinning (TOFU on
+first connect, or a pin written beside the generated config) is the next engine change;
+`docs/security.md` states the limit until then.
+
+## 9. Verification
 
 `tools/verify-jni-abi.sh` checks the seven exported symbols, `tools/verify-16kb.sh`
 checks every LOAD segment is `0x4000`-aligned and that the APK is zipaligned with `-P 16`.

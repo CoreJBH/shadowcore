@@ -44,8 +44,18 @@ llvm-readelf -lW app/src/main/jniLibs/arm64-v8a/libxmrig.so | awk '$1=="LOAD"{pr
 zipalign -c -P 16 -v 4 app-debug.apk
 ```
 
-Every LOAD segment must print `0x4000`. The M0 APK ships no native library, so the script
-reports "no bundled .so" and exits 0.
+Every LOAD segment must print `0x4000`. The APK ships the engine library
+(`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, 8,294,952 B), so both checks run for real
+instead of reporting "nothing to check". `jniLibs.useLegacyPackaging` is `false`, which
+keeps the entry uncompressed and lets `zipalign -P 16` verify it.
+
+## Native engine source
+
+`native/` holds the GPLv3 corresponding source of `libxmrig.so`: the JNI bridge
+(`jni/xmrig_jni.cpp`), the three XMRig patches, the build scripts, and the toolchain
+wrapper. `native/README.md` records the exact XMRig/libuv/OpenSSL versions, the shipped
+library's SHA-256, and the rebuild commands. Never change `jni/xmrig_jni.cpp` without
+rebuilding the library: the binary and that source must stay one pair.
 
 ## Reproducibility
 
@@ -64,13 +74,24 @@ JNI checks, APK artifact). The GitHub App used to push this repository has no
 `workflows` permission, so the file lives here instead of `.github/workflows/`; copy it
 there from the web UI or a locally authenticated push to enable CI.
 
-## Engine drop-in
+## Engine drop-in and device smoke test
+
+The library is already in place (`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, source in
+`native/`). Replacing it is the same three steps:
 
 ```sh
-cp libxmrig.so app/src/main/jniLibs/arm64-v8a/
+cp native/out/arm64-v8a-slim/libxmrig.so app/src/main/jniLibs/arm64-v8a/
 ./gradlew :app:assembleDebug
-tools/verify-jni-abi.sh
+tools/verify-jni-abi.sh && tools/verify-16kb.sh app/build/outputs/apk/debug/app-debug.apk
 ```
 
 No Kotlin change is needed: `NativeMiner.isAvailable()` flips to true, the SIM badge
 disappears, and the service starts the real engine.
+
+What a host build cannot prove, and a device must: install the debug APK on an
+`arm64-v8a` phone, set a wallet and a pool, press start, and check that the state leaves
+CONNECTING within ~30 s, `accepted` grows, `jitActive`/`execMemMode` are reported, and the
+`:miner` process stays alive with the screen off. `adb shell dumpsys activity processes |
+ grep shadowcore` shows both processes; `adb logcat -s XmrigJNI` shows the engine's own
+lines (`miner started (jit=.., execmem=..)`). That session was not run for this commit —
+no device was attached to the build host.

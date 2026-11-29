@@ -97,9 +97,11 @@ android {
 
     packaging {
         jniLibs {
-            // A .so that is extracted keeps a real file path; 16 KB page
-            // alignment is handled by AGP and verified in tools/verify-16kb.sh.
-            useLegacyPackaging = true
+            // libxmrig.so stays uncompressed and page-aligned inside the APK:
+            // 16 KB devices map it straight from the zip, and `zipalign -c -P 16 4`
+            // can only see that alignment on a stored entry. Verified in
+            // tools/verify-16kb.sh.
+            useLegacyPackaging = false
         }
         resources {
             excludes += setOf(

@@ -14,5 +14,10 @@
 -keep class com.google.crypto.tink.** { *; }
 -dontwarn com.google.crypto.tink.**
 
-# The miner library is loaded by name.
--keep class com.corejbh.shadowcore.miner.jni.JniMiner { *; }
+# The miner library is loaded by name and binds its natives by class and method
+# name, so renaming either would make System.loadLibrary() succeed and every
+# native call fail.
+-keep class com.corejbh.shadowcore.miner.NativeMiner { *; }
+-keepclasseswithmembernames class com.corejbh.shadowcore.miner.NativeMiner {
+    native <methods>;
+}

@@ -3,7 +3,8 @@
 # APK is zipaligned at 16 KB boundaries.
 #
 # Usage: tools/verify-16kb.sh [path/to/app.apk]
-# Exit 0 when there is nothing to check yet (M0 ships no .so).
+# Exits 0 with a notice when no .so is bundled (kept so the script works on a fresh
+# checkout before the engine library lands).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

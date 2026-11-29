@@ -19,6 +19,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import com.corejbh.shadowcore.MainActivity
 import com.corejbh.shadowcore.R
 import com.corejbh.shadowcore.common.Hashrate
@@ -56,8 +57,10 @@ class MiningService : Service() {
     private val handler = Handler(Looper.getMainLooper())
 
     private var writer: SnapshotWriter? = null
-    private var engine: EngineApi? = null
-    private var engineKind: EngineKind = EngineKind.SIMULATED
+    @Volatile private var engine: EngineApi? = null
+    @Volatile private var engineKind: EngineKind = EngineKind.SIMULATED
+    /** Host of the pool this session was started against, for the notification. */
+    @Volatile private var poolLabel = "Pool"
 
     @Volatile private var state: MinerState = MinerState.IDLE
     @Volatile private var stopReason: StopReason? = null
@@ -125,6 +128,7 @@ class MiningService : Service() {
                 if (poolUrl.isBlank()) {
                     scope.launch { failStart("missing pool URL") }
                 } else {
+                    poolLabel = poolUrl.toUri().host ?: "Pool"
                     configuredThreads = intent.getIntExtra(EXTRA_THREADS, configuredThreads)
                     lightMode = intent.getBooleanExtra(EXTRA_LIGHT_MODE, lightMode)
                     stopBelow20 = intent.getBooleanExtra(EXTRA_STOP_BELOW_20, stopBelow20)
@@ -408,7 +412,7 @@ class MiningService : Service() {
             else -> "Mining session"
         }
         val text = buildString {
-            append("P2Pool \u00B7 $accepted shares")
+            append(poolLabel).append(" \u00B7 $accepted shares")
             if (temp != null) append(" \u00B7 ").append(String.format(java.util.Locale.US, "%.1f \u00B0C", temp))
             if (engineKind == EngineKind.SIMULATED) append(" \u00B7 SIM")
         }

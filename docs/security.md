@@ -40,7 +40,21 @@ them.
 
 Optional SPKI pin (`sha256/<base64>`), off by default. When on, a changed certificate makes
 OkHttp refuse the connection; the user has to turn the pin off explicitly. The pin is stored
-in the vault.
+in the vault. It covers the monerod RPC connection only.
+
+## Pool TLS
+
+The engine's stratum TLS is encryption without authentication. XMRig verifies a pool
+certificate only against a `tls-fingerprint`, and the app cannot pass one (the engine ABI
+has no field for it), so a `stratum+ssl://` pool cannot impersonate-proof the session in
+this build: a hostile pool or a network attacker between the device and the pool sees and
+can replace the stratum conversation, including which wallet the shares are credited to.
+What the build does guarantee is that the traffic is not readable on the wire, and that
+plaintext stratum is refused unless the user turns on ALLOW INSECURE STRATUM.
+
+Until the engine adds pinning, treat TLS pool selection as "private, not proven": mine to
+a pool you trust, and prefer a pool you can reach over your own node or VPN. The engine
+never sends the wallet seed or signing material to a pool in any mode.
 
 ## Power and safety
 

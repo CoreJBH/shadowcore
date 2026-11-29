@@ -1,0 +1,65 @@
+From ff6097ef11b62b26741e053d0eea170b1d2eeea1 Mon Sep 17 00:00:00 2001
+From: ShadowCore build <build@shadowcore.local>
+Date: Sun, 29 Nov 2026 15:27:18 +0900
+Subject: [PATCH 2/3] core: make the /2/summary request handlers public
+
+An in-process reader (Android JNI stats sampler) needs the same payload the
+HTTP API serves; making onRequest public avoids a loopback socket and keeps
+the numbers identical to xmrig's own summary.
+---
+ src/core/Miner.h  | 10 ++++++----
+ src/net/Network.h |  9 +++++----
+ 2 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/src/core/Miner.h b/src/core/Miner.h
+index bb4293d..b632497 100644
+--- a/src/core/Miner.h
++++ b/src/core/Miner.h
+@@ -59,14 +59,16 @@ public:
+     void setJob(const Job &job, bool donate);
+     void stop();
+ 
+-protected:
+-    void onConfigChanged(Config *config, Config *previousConfig) override;
+-    void onTimer(const Timer *timer) override;
+-
+ #   ifdef XMRIG_FEATURE_API
++    // Android JNI PoC: the native stats sampler reads the same /2/summary
++    // payload the HTTP API would return, in-process and without a socket.
+     void onRequest(IApiRequest &request) override;
+ #   endif
+ 
++protected:
++    void onConfigChanged(Config *config, Config *previousConfig) override;
++    void onTimer(const Timer *timer) override;
++
+ #   ifdef XMRIG_ALGO_RANDOMX
+     void onDatasetReady() override;
+ #   endif
+diff --git a/src/net/Network.h b/src/net/Network.h
+index b936c0d..678e620 100644
+--- a/src/net/Network.h
++++ b/src/net/Network.h
+@@ -54,6 +54,11 @@ public:
+     void connect();
+     void execCommand(char command);
+ 
++#   ifdef XMRIG_FEATURE_API
++    // Android JNI PoC: see Miner::onRequest.
++    void onRequest(IApiRequest &request) override;
++#   endif
++
+ protected:
+     inline void onTimer(const Timer *) override { tick(); }
+ 
+@@ -66,10 +71,6 @@ protected:
+     void onResultAccepted(IStrategy *strategy, IClient *client, const SubmitResult &result, const char *error) override;
+     void onVerifyAlgorithm(IStrategy *strategy, const  IClient *client, const Algorithm &algorithm, bool *ok) override;
+ 
+-#   ifdef XMRIG_FEATURE_API
+-    void onRequest(IApiRequest &request) override;
+-#   endif
+-
+ private:
+     constexpr static int kTickInterval = 1 * 1000;
+ 

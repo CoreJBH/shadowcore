@@ -27,15 +27,19 @@ All text is English, all money is USD. There is no Korean string and no KRW anyw
 The app skeleton, the four screens, the `:miner` process, the power gates, the RPC layer,
 the network transport and the encrypted vault are implemented and tested.
 
-**The native engine is not in this repository yet.** The engine side (XMRig 6.27.0,
-`arm64-v8a`, 16 KB pages) builds `libxmrig.so` and hands it over; until it is dropped into
-`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, ShadowCore runs a **simulation adapter**.
-Whenever it does, the MINE screen shows a `SIM` badge and SETTINGS says
-`ENGINE SIMULATED ADAPTER`. Simulation numbers are never presented as measurements.
+**The native engine is in this repository from M0.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
+pages, GPLv3) is built into `app/src/main/jniLibs/arm64-v8a/libxmrig.so`; its source,
+patches and build scripts are in [`native/`](native/README.md). When the library is present
+the service starts the real engine; a build without it (unit tests, a stripped checkout)
+falls back to a **simulation adapter**, and only then does the MINE screen show a `SIM`
+badge and SETTINGS say `ENGINE SIMULATED ADAPTER`. Simulation numbers are never presented
+as measurements.
 
 The JNI surface is frozen in [`docs/jni-interface.md`](docs/jni-interface.md); the Kotlin
 object is `com.corejbh.shadowcore.miner.NativeMiner` and its seven `native*` methods must
-keep their names because the C symbols are named after them.
+keep their names because the C symbols are named after them. The shipped engine has not
+yet been run on a device in this repository's checks (no device attached during the build);
+the first real session is the smoke test in `docs/build.md`.
 
 ## Honest numbers
 

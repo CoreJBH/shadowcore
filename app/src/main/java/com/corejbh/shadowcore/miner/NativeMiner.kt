@@ -11,11 +11,11 @@ package com.corejbh.shadowcore.miner
  *  - getStatsSnapshot() reads a lock-free native snapshot and is safe to poll
  *    once a second.
  *
- * libxmrig.so is not packaged in M0. Loading is therefore attempted once and
- * guarded: an app without the library runs the simulation adapter (labels SIM)
- * instead of crashing on class load. When the engine side drops the .so into
- * app/src/main/jniLibs/arm64-v8a/, this object starts using it with no code
- * change.
+ * libxmrig.so (XMRig 6.27.0, RandomX + Argon2, TLS) is packaged in
+ * app/src/main/jniLibs/arm64-v8a/ from M0 on, and its GPLv3 source and build
+ * scripts live in native/. Loading is still attempted once and guarded: a build
+ * without the library runs the simulation adapter (labels SIM) instead of
+ * crashing on class load, which keeps the unit-test and emulator builds usable.
  */
 object NativeMiner {
 

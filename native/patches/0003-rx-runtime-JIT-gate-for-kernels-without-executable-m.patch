@@ -1,0 +1,65 @@
+From 4c5e2854aa8285531194cb680262de6bbb874484 Mon Sep 17 00:00:00 2001
+From: ShadowCore build <build@shadowcore.local>
+Date: Sun, 29 Nov 2026 15:27:19 +0900
+Subject: [PATCH 3/3] rx: runtime JIT gate for kernels without executable
+ memory
+
+RxCache::setJitAllowed(false) creates the RandomX cache without the JIT
+compiler, so every VM runs the portable interpreter. Used by the Android JNI
+layer after an mmap/mprotect exec-memory probe fails (hardened kernels).
+---
+ src/crypto/rx/RxCache.cpp | 7 ++++++-
+ src/crypto/rx/RxCache.h   | 8 ++++++++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/crypto/rx/RxCache.cpp b/src/crypto/rx/RxCache.cpp
+index b262c59..9c3585b 100644
+--- a/src/crypto/rx/RxCache.cpp
++++ b/src/crypto/rx/RxCache.cpp
+@@ -33,6 +33,9 @@
+ static_assert(RANDOMX_FLAG_JIT == 8, "RANDOMX_FLAG_JIT flag mismatch");
+ 
+ 
++bool xmrig::RxCache::m_jitAllowed = true;
++
++
+ xmrig::RxCache::RxCache(bool hugePages, uint32_t nodeId)
+ {
+     m_memory = new VirtualMemory(maxSize(), hugePages, false, false, nodeId);
+@@ -85,7 +88,9 @@ void xmrig::RxCache::create(uint8_t *memory)
+         return;
+     }
+ 
+-    m_cache = randomx_create_cache(RANDOMX_FLAG_JIT, memory);
++    if (m_jitAllowed) {
++        m_cache = randomx_create_cache(RANDOMX_FLAG_JIT, memory);
++    }
+ 
+     if (!m_cache) {
+         m_jit   = false;
+diff --git a/src/crypto/rx/RxCache.h b/src/crypto/rx/RxCache.h
+index d1822b3..3de108c 100644
+--- a/src/crypto/rx/RxCache.h
++++ b/src/crypto/rx/RxCache.h
+@@ -54,6 +54,12 @@ public:
+     ~RxCache();
+ 
+     inline bool isJIT() const               { return m_jit; }
++
++    // Android JNI: a runtime exec-memory probe decides whether RandomX may use
++    // its JIT at all. With JIT disallowed the cache is created without the JIT
++    // compiler and every VM runs the portable interpreter (slower, no execmem).
++    static void setJitAllowed(bool allowed) { m_jitAllowed = allowed; }
++    static bool isJitAllowed()              { return m_jitAllowed; }
+     inline const Buffer &seed() const       { return m_seed; }
+     inline randomx_cache *get() const       { return m_cache; }
+     inline size_t size() const              { return maxSize(); }
+@@ -66,6 +72,8 @@ public:
+ private:
+     void create(uint8_t *memory);
+ 
++    static bool m_jitAllowed;
++
+     bool m_jit              = true;
+     Buffer m_seed;
+     randomx_cache *m_cache  = nullptr;
