@@ -91,7 +91,7 @@ The Kotlin mirror (`miner-jni/.../jni/PoolUrl.kt`) applies the same rules for th
 check, the notification label and the pre-start error, and must be changed with the header.
 Both sides are tested:
 
-- C++: `sh native/test/run.sh` (host compiler, 35 cases)
+- C++: `sh native/test/run.sh` (host compiler, 32 cases)
 - Kotlin: `miner-jni/src/test/.../PoolUrlTest.kt` (same cases)
 
 ## 5. Snapshot JSON (v2)
