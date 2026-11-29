@@ -154,6 +154,11 @@ class WalletEngine(
      * user approves is the fee the engine commits — the engine has no
      * `estimateTransactionFee` export, and re-creating the transaction at commit
      * time could quote a different fee.
+     *
+     * [id] is this engine's own monotonic quote number, not the native handle:
+     * the handle is a heap address that the allocator reuses as soon as a
+     * previous quote is disposed, so a stale [PreparedSend] still holding the old
+     * address must never be able to reach the quote that took its place.
      */
     data class PreparedSend(
         val id: Long,
@@ -166,6 +171,9 @@ class WalletEngine(
     ) {
         val totalAtomic: Long get() = amountAtomic + feeAtomic
     }
+
+    /** A live quote: the value the UI holds, plus the native handle behind it. */
+    private data class LiveQuote(val send: PreparedSend, val handle: Long)
 
     sealed interface SendPreparation {
         data class Ready(val prepared: PreparedSend) : SendPreparation
@@ -187,12 +195,21 @@ class WalletEngine(
     val loadFailure: String? get() = if (backend.kind == BackendKind.SIMULATED) NativeWallet.loadFailure else null
 
     private val lock = Mutex()
+
+    // Read from other threads by [isOpen] and by the UI's quick checks; every
+    // write happens under [lock], and @Volatile makes those writes visible.
+    @Volatile
     private var manager: Long = 0L
+
+    @Volatile
     private var wallet: Long = 0L
+
+    @Volatile
     private var generation: Int = 0
 
-    /** Live quotes, keyed by the native pending handle. */
-    private val prepared = HashMap<Long, PreparedSend>()
+    /** Live quotes, keyed by quote id (see [PreparedSend.id]). */
+    private var quoteSeq: Long = 0L
+    private val prepared = HashMap<Long, LiveQuote>()
 
     private val _snapshot = MutableStateFlow(Snapshot())
     val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
@@ -269,7 +286,7 @@ class WalletEngine(
 
     private fun closeLocked(store: Boolean) {
         stopLoops()
-        prepared.values.forEach { backend.disposeTransaction(it.id) }
+        prepared.values.forEach { backend.disposeTransaction(it.handle) }
         prepared.clear()
         if (wallet != 0L) {
             backend.closeWallet(manager, wallet, store)
@@ -280,19 +297,26 @@ class WalletEngine(
 
     // ---------------------------------------------------------------- sync
 
-    fun startSync() {
-        val handle = wallet
-        if (handle == 0L) return
-        backend.startRefresh(handle)
-        startPolling()
-    }
-
-    fun pauseSync() {
-        val handle = wallet
-        if (handle != 0L) backend.pauseRefresh(handle)
-    }
-
     /**
+     * Starts the engine's scan thread. `Wallet_startRefresh` is a native call
+     * like any other: wallet2 is not thread safe, so it runs inside [lock] and
+     * off the main thread, exactly like the calls it will overlap with.
+     */
+    suspend fun startSync() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val handle = wallet
+            if (handle == 0L) return@withLock
+            backend.startRefresh(handle)
+            startPolling()
+        }
+    }
+
+    suspend fun pauseSync() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val handle = wallet
+            if (handle != 0L) backend.pauseRefresh(handle)
+        }
+    }    /**
      * Re-points an open wallet at another daemon or proxy.
      *
      * Used by the NODE <-> WALLET link: when the NODE tab changes its node or a
@@ -450,7 +474,7 @@ class WalletEngine(
             return SendPreparation.Failed(Failure.TRANSACTION_FAILED, message ?: "The engine quoted no fee.")
         }
         val send = PreparedSend(
-            id = pending,
+            id = ++quoteSeq,
             to = to,
             amountAtomic = amountAtomic,
             feeAtomic = fee,
@@ -458,7 +482,7 @@ class WalletEngine(
             generation = generation,
             expiresAtEpochMs = clock() + QUOTE_TTL_MS,
         )
-        prepared[pending] = send
+        prepared[send.id] = LiveQuote(send, pending)
         return SendPreparation.Ready(send)
     }
 
@@ -469,28 +493,28 @@ class WalletEngine(
 
     private fun commitLocked(send: PreparedSend): SendResult {
         if (send.generation != generation || wallet == 0L) {
-            prepared.remove(send.id)?.let { backend.disposeTransaction(it.id) }
+            prepared.remove(send.id)?.let { backend.disposeTransaction(it.handle) }
             return SendResult.Failed(Failure.WALLET_CLOSED, "The wallet closed before the payment was confirmed.")
         }
-        if (prepared.remove(send.id) == null) {
-            return SendResult.Failed(Failure.QUOTE_EXPIRED, "This quote was already used or released.")
-        }
+        val live = prepared.remove(send.id)
+            ?: return SendResult.Failed(Failure.QUOTE_EXPIRED, "This quote was already used or released.")
+        val handle = live.handle
         return try {
             when {
                 clock() > send.expiresAtEpochMs ->
                     SendResult.Failed(Failure.QUOTE_EXPIRED, "The quote expired. Review the payment again.")
 
-                Status.of(backend.pendingStatus(send.id)) != Status.OK ->
-                    SendResult.Failed(Failure.TRANSACTION_FAILED, backend.pendingError(send.id))
+                Status.of(backend.pendingStatus(handle)) != Status.OK ->
+                    SendResult.Failed(Failure.TRANSACTION_FAILED, backend.pendingError(handle))
 
-                !backend.pendingCommit(send.id) ->
+                !backend.pendingCommit(handle) ->
                     SendResult.Failed(
                         Failure.TRANSACTION_FAILED,
-                        backend.pendingError(send.id) ?: "The engine refused to commit the payment.",
+                        backend.pendingError(handle) ?: "The engine refused to commit the payment.",
                     )
 
                 else -> {
-                    val txid = backend.pendingTxid(send.id).orEmpty()
+                    val txid = backend.pendingTxid(handle).orEmpty()
                     if (txid.isBlank()) {
                         SendResult.Failed(Failure.TRANSACTION_FAILED, "The engine committed without a txid.")
                     } else {
@@ -499,13 +523,15 @@ class WalletEngine(
                 }
             }
         } finally {
-            backend.disposeTransaction(send.id)
+            backend.disposeTransaction(handle)
         }
     }
 
     /** Releases a quote the user backed out of. */
     suspend fun discard(send: PreparedSend) = withContext(Dispatchers.IO) {
-        lock.withLock { prepared.remove(send.id)?.let { backend.disposeTransaction(it.id) } }
+        lock.withLock {
+            prepared.remove(send.id)?.let { backend.disposeTransaction(it.handle) }
+        }
         Unit
     }
 

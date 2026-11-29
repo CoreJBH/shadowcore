@@ -21,3 +21,16 @@
 -keepclasseswithmembernames class com.corejbh.shadowcore.miner.NativeMiner {
     native <methods>;
 }
+
+# The wallet engine has the same contract, and one more reason to pin it: the 37
+# JNI symbols in libshadowcore_wallet.so are spelled
+# Java_com_corejbh_shadowcore_wallet_NativeWallet_nativeXxx. R8 renames classes
+# and members in a release build, and a renamed class finds no symbol: the
+# guarded loader would then report "not loaded" and the WALLET tab would fall
+# back to the simulation while both .so files sit in the APK. The default
+# shrinker rules keep native *method* names; this keeps the class name and the
+# object instance too, so the loader and the entry point survive as well.
+-keep class com.corejbh.shadowcore.wallet.NativeWallet { *; }
+-keepclasseswithmembernames class com.corejbh.shadowcore.wallet.NativeWallet {
+    native <methods>;
+}

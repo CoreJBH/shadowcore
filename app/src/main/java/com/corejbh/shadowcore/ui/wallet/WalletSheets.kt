@@ -1,7 +1,10 @@
 package com.corejbh.shadowcore.ui.wallet
 
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,17 +27,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.corejbh.shadowcore.ui.components.Chip
 import com.corejbh.shadowcore.ui.components.ChipTone
 import com.corejbh.shadowcore.ui.components.Divider
@@ -66,6 +72,39 @@ import com.corejbh.shadowcore.wallet.WalletFormat
 import com.corejbh.shadowcore.wallet.XmrAmount
 
 // ---------------------------------------------------------------- scaffold
+
+/**
+ * The window is not capturable while this composable is on screen.
+ *
+ * The seed sheet puts the spend key of a mainnet wallet on the display. Without
+ * FLAG_SECURE that frame is available to every screenshot surface — a screen
+ * recorder, a casting session, an accessibility overlay — and Android keeps the
+ * last frame as the recents thumbnail, so leaving the app with the sheet open
+ * would leave the words in a file. The flag is added while the sheet is
+ * composed and removed when it goes away, so the rest of the app stays
+ * screenshot-able (a QR code the user wants to share still works).
+ */
+@Composable
+private fun ScreenshotGuard() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        // A Compose Dialog owns a window of its own, so the flag goes on that
+        // window when there is one, and on the activity window otherwise.
+        val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+        val window = dialogWindow ?: view.context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
 
 @Composable
 internal fun WalletDialog(
@@ -544,6 +583,9 @@ internal fun CreateSheet(state: WalletUiState, viewModel: WalletViewModel) {
         }
 
         CreateStep.SEED -> WalletDialog("YOUR 25 WORDS", viewModel::closeCreate) {
+            // The words below are the wallet's spend key: no screenshots, no
+            // recents thumbnail, while this step is on screen.
+            ScreenshotGuard()
             NoticeBand(
                 "Anyone with these words owns the wallet. Write them on paper, never a screenshot.",
                 tone = ChipTone.Amber,

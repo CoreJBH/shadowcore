@@ -1,6 +1,8 @@
 package com.corejbh.shadowcore.wallet
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -11,6 +13,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletEngineTest {
@@ -249,6 +254,72 @@ class WalletEngineTest {
         engine.close()
     }
 
+    /**
+     * `startSync` used to call `Wallet_startRefresh` outside the mutex, which is
+     * a data race on wallet2 (it is not thread safe) and the one rule the whole
+     * engine is built on. It now takes the same lock as every other call, so a
+     * snapshot read cannot overlap it.
+     */
+    @Test
+    fun startingTheScanIsSerialisedWithEveryOtherNativeCall() = runTest {
+        val probe = OverlapBackend(simulated())
+        val engine = engine(this, probe)
+        engine.open(request())
+
+        val sync = async(Dispatchers.IO) { engine.startSync() }
+        assertTrue("startRefresh never ran", probe.entered.await(5, TimeUnit.SECONDS))
+        val read = async(Dispatchers.IO) { engine.address(0, 0) }
+        assertNotNull(read.await())
+        sync.await()
+        engine.close()
+
+        assertEquals("two native calls ran at the same time", 1, probe.maxConcurrent)
+    }
+
+    @Test
+    fun startingTheScanWithoutAWalletIsQuiet() = runTest {
+        val engine = engine(this)
+        engine.startSync()
+        engine.pauseSync()
+        assertFalse(engine.isOpen)
+    }
+
+    /**
+     * The native pending handle is a heap address, and the allocator hands the
+     * same address to the next quote once the previous one is disposed. A stale
+     * [WalletEngine.PreparedSend] therefore must not be able to reach the quote
+     * that took its place: identity is the engine's own quote number.
+     */
+    @Test
+    fun aRecycledNativeHandleNeverRevivesAStaleQuote() = runTest {
+        val recycling = RecyclingBackend(simulated())
+        val engine = engine(this, recycling)
+        engine.open(request())
+
+        val first = engine.prepareSend(address, 100_000_000_000L) as WalletEngine.SendPreparation.Ready
+        engine.discard(first.prepared)
+
+        val second = engine.prepareSend(address, 200_000_000_000L) as WalletEngine.SendPreparation.Ready
+        assertEquals(
+            "the backend did not reuse the address, the test proves nothing",
+            RecyclingBackend.HANDLE, recycling.lastHandleIssued,
+        )
+
+        // The old quote is gone by its own number, even though the address lives.
+        val stale = engine.commit(first.prepared)
+        assertTrue(stale is WalletEngine.SendResult.Failed)
+        assertEquals(
+            WalletEngine.Failure.QUOTE_EXPIRED,
+            (stale as WalletEngine.SendResult.Failed).failure,
+        )
+
+        // And the quote that owns the address is still there, untouched.
+        val sent = engine.commit(second.prepared)
+        assertTrue(sent is WalletEngine.SendResult.Sent)
+        engine.close()
+        assertEquals(2, recycling.disposes)
+    }
+
     /** Counts the disposals so a leak (or a double free) fails a test. */
     private class CountingBackend(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
         var disposes = 0
@@ -257,6 +328,76 @@ class WalletEngineTest {
         override fun disposeTransaction(pending: Long) {
             disposes++
             inner.disposeTransaction(pending)
+        }
+    }
+
+    /** Records how many native calls were inside the backend at the same time. */
+    private class OverlapBackend(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
+        val entered = CountDownLatch(1)
+        private val active = AtomicInteger(0)
+        @Volatile
+        var maxConcurrent = 0
+            private set
+
+        private fun <T> tracked(block: () -> T): T {
+            val now = active.incrementAndGet()
+            if (now > maxConcurrent) maxConcurrent = now
+            try {
+                return block()
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+
+        override fun startRefresh(wallet: Long) = tracked {
+            entered.countDown()
+            Thread.sleep(120)
+            inner.startRefresh(wallet)
+        }
+
+        override fun address(wallet: Long, account: Int, index: Int): String? = tracked {
+            inner.address(wallet, account, index)
+        }
+    }
+
+    /** Hands every quote the same address, the way a recycling allocator would. */
+    private class RecyclingBackend(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
+        private val alias = HashMap<Long, Long>()
+        var disposes = 0
+            private set
+        @Volatile
+        var lastHandleIssued = 0L
+            private set
+
+        private fun real(handle: Long): Long = alias[handle] ?: handle
+
+        override fun createTransaction(
+            wallet: Long, dstAddress: String, paymentId: String, amount: Long, priority: Int,
+            subaddrAccount: Int,
+        ): Long {
+            val handle = inner.createTransaction(wallet, dstAddress, paymentId, amount, priority, subaddrAccount)
+            if (handle == 0L) return 0L
+            alias[HANDLE] = handle
+            lastHandleIssued = HANDLE
+            return HANDLE
+        }
+
+        override fun pendingStatus(pending: Long): Int = inner.pendingStatus(real(pending))
+        override fun pendingFee(pending: Long): Long = inner.pendingFee(real(pending))
+        override fun pendingAmount(pending: Long): Long = inner.pendingAmount(real(pending))
+        override fun pendingTxid(pending: Long): String? = inner.pendingTxid(real(pending))
+        override fun pendingError(pending: Long): String? = inner.pendingError(real(pending))
+        override fun pendingCommit(pending: Long): Boolean = inner.pendingCommit(real(pending))
+
+        override fun disposeTransaction(pending: Long) {
+            disposes++
+            inner.disposeTransaction(real(pending))
+            alias.remove(pending)
+        }
+
+        companion object {
+            /** Deliberately not a value the simulated backend would hand out. */
+            const val HANDLE = 0xDEAD_BEEFL
         }
     }
 }
