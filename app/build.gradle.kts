@@ -39,8 +39,8 @@ android {
         applicationId = "com.corejbh.shadowcore"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         // RandomX is exercised on 64-bit ARM only in Phase 1.
         ndk {

@@ -169,11 +169,17 @@ fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
             ),
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+        // The inset is applied OUTSIDE the fixed height, so the three-button
+        // navigation bar (~48 dp) is added to the tab bar instead of eating
+        // into it: 76 dp of fixed height left 28 dp for icons, the indicator
+        // and the labels, and the labels fell behind the system bar. Now the
+        // row is 64 dp of real tab bar above whatever inset the device uses,
+        // and a gesture bar leaves the same 64 dp.
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(76.dp)
                 .navigationBarsPadding()
+                .height(64.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

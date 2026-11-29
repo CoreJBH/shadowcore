@@ -247,8 +247,14 @@ Java_com_corejbh_shadowcore_wallet_NativeWallet_nativeSetupBackgroundSync(JNIEnv
     if (!wallet) return JNI_FALSE;
     char *pw = jstr_dup(env, password);
     char *cache = jstr_dup(env, cachePassword);
+    /*
+     * Never NULL here. The engine's wrapper builds std::string(cache_password)
+     * without checking it, so a null pointer is strlen(NULL) inside
+     * libmonero_wallet2_api_c.so and takes the process down. An empty string is
+     * the "no custom cache password" value the wrapper is written to accept.
+     */
     jboolean ok = MONERO_Wallet_setupBackgroundSync((void *)(intptr_t)wallet, (int)syncType,
-                                                    safe(pw), cache ? cache : NULL) ? JNI_TRUE : JNI_FALSE;
+                                                    safe(pw), safe(cache)) ? JNI_TRUE : JNI_FALSE;
     free(pw); free(cache);
     return ok;
 }

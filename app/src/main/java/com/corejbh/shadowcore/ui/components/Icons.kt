@@ -17,37 +17,76 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
 import com.corejbh.shadowcore.ui.theme.Orange
 import com.corejbh.shadowcore.ui.theme.OrangeHi
-import com.corejbh.shadowcore.ui.theme.OrangeSoft
+import kotlin.math.cos
+import kotlin.math.sin
 
-/** The hexagon Monero mark of the header, drawn from the mockup's own path. */
+/**
+ * The app's own mark: the shadowed tesseract, drawn from the launcher artwork.
+ *
+ * A slate wireframe cube inside its own outline, six spokes running from the
+ * corners of the orange core cube out to the outer hexagon. It is the header
+ * size of the icon, so the strokes are sized for ~28 dp: the core is a little
+ * larger than the artwork's proportion and the middle ring sits between, which
+ * is what keeps the cube readable when the whole mark is 28 px wide.
+ */
 @Composable
 fun BrandMark(modifier: Modifier = Modifier, size: Int = 28) {
     Canvas(modifier.then(Modifier.size(size.dp))) {
         val unit = this.size.minDimension / 32f
         scale(unit, pivot = Offset.Zero) {
-            val hex = Path().apply {
-                moveTo(16f, 1.6f)
-                lineTo(29.2f, 8.8f)
-                lineTo(29.2f, 23.2f)
-                lineTo(16f, 30.4f)
-                lineTo(2.8f, 23.2f)
-                lineTo(2.8f, 8.8f)
+            val center = Offset(16f, 16f)
+            val slate = Color(0xFF7C8698)
+            val slateDim = Color(0xFF4A5361)
+
+            fun corners(radius: Float): List<Offset> = List(6) { index ->
+                val angle = Math.toRadians(-90.0 + 60.0 * index)
+                Offset(
+                    center.x + radius * cos(angle).toFloat(),
+                    center.y + radius * sin(angle).toFloat(),
+                )
+            }
+
+            fun hexagon(radius: Float): Path = Path().apply {
+                corners(radius).forEachIndexed { index, point ->
+                    if (index == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
+                }
                 close()
             }
-            drawPath(hex, Orange.copy(alpha = 0.10f))
-            drawPath(hex, Color(0xFFFF7A1A), style = Stroke(1.5f, join = StrokeJoin.Round))
 
-            val m = Path().apply {
-                moveTo(9.4f, 21f)
-                lineTo(9.4f, 13.2f)
-                lineTo(12.8f, 10.2f)
-                lineTo(16f, 16.4f)
-                lineTo(19.2f, 10.2f)
-                lineTo(22.6f, 13.2f)
-                lineTo(22.6f, 21f)
+            val outer = corners(13.4f)
+            val core = corners(5.4f)
+
+            // The six edges that make it a tesseract rather than a hexagon.
+            outer.indices.forEach { index ->
+                drawLine(slateDim, core[index], outer[index], strokeWidth = 0.9f)
             }
-            drawPath(m, OrangeHi, style = Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawLine(OrangeSoft, Offset(14.2f, 21f), Offset(17.8f, 21f), strokeWidth = 1.7f, cap = StrokeCap.Round)
+
+            drawPath(
+                hexagon(9.1f),
+                slateDim,
+                style = Stroke(0.9f, join = StrokeJoin.Round),
+            )
+            drawPath(
+                hexagon(13.4f),
+                slate,
+                style = Stroke(1.4f, join = StrokeJoin.Round),
+            )
+
+            // The core cube: a soft outer stroke for the glow, the crisp cube
+            // on top, and its near edges (upper-right, upper-left, bottom).
+            drawPath(
+                hexagon(5.4f),
+                Orange.copy(alpha = 0.18f),
+                style = Stroke(2.6f, join = StrokeJoin.Round),
+            )
+            drawPath(
+                hexagon(5.4f),
+                OrangeHi,
+                style = Stroke(1.3f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            drawLine(OrangeHi, core[1], center, strokeWidth = 1.0f, cap = StrokeCap.Round)
+            drawLine(OrangeHi, center, core[5], strokeWidth = 1.0f, cap = StrokeCap.Round)
+            drawLine(OrangeHi, center, core[3], strokeWidth = 1.0f, cap = StrokeCap.Round)
         }
     }
 }

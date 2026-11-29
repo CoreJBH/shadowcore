@@ -62,8 +62,9 @@ internal object NativeWallet {
 
     external fun nativeSetProxy(wallet: Long, proxyAddress: String): Boolean
     external fun nativeSetTrustedDaemon(wallet: Long, trusted: Boolean)
+    /** `cachePassword` must not be null: the engine strlens it without a check. */
     external fun nativeSetupBackgroundSync(
-        wallet: Long, syncType: Int, password: String, cachePassword: String?,
+        wallet: Long, syncType: Int, password: String, cachePassword: String,
     ): Boolean
 
     // ------------------------------------------------------------ sync/snapshot

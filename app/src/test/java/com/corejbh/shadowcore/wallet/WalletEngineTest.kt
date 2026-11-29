@@ -469,6 +469,40 @@ class WalletEngineTest {
     }
 
     /** Counts the disposals so a leak (or a double free) fails a test. */
+    /**
+     * v1.0.0 crashed on CREATE WALLET: the engine's `Wallet_setupBackgroundSync`
+     * wrapper (monero_c 0.18.4.6-RC2) ignores the syncType argument and builds
+     * std::string() from the cache password without a null check, so the null the
+     * engine used to send there was strlen(NULL) inside the .so. Opening a wallet
+     * must never reach that export.
+     */
+    @Test
+    fun openingAWalletNeverCallsTheBackgroundSyncExport() = runTest {
+        val backend = BackgroundSyncRecorder(simulated())
+        val engine = engine(this, backend)
+        assertTrue(engine.open(request()) is WalletEngine.OpenResult.Opened)
+        assertEquals(0, backend.calls)
+
+        // A re-link and a second open of the same file take the same path.
+        engine.reconnect(daemon, true, "")
+        engine.close()
+        assertTrue(engine.open(request(generate = false)) is WalletEngine.OpenResult.Opened)
+        assertEquals(0, backend.calls)
+        engine.close()
+    }
+
+    private class BackgroundSyncRecorder(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
+        var calls = 0
+            private set
+
+        override fun setupBackgroundSync(
+            wallet: Long, syncType: Int, password: String, cachePassword: String,
+        ): Boolean {
+            calls++
+            return inner.setupBackgroundSync(wallet, syncType, password, cachePassword)
+        }
+    }
+
     private class CountingBackend(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
         var disposes = 0
             private set

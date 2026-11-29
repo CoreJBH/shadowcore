@@ -49,7 +49,7 @@ Handles: `manager`, `wallet` and `pending` are native pointers carried in a
 | `nativeInitNetwork(wallet, daemonAddress, daemonUser, daemonPassword, useSsl, lightWallet, proxyAddress): Boolean` | `Wallet_init` | daemon + RPC login + TLS + light mode + SOCKS5 in one call |
 | `nativeSetProxy(wallet, proxyAddress): Boolean` | `Wallet_setProxy` | toggling Orbot mid-session |
 | `nativeSetTrustedDaemon(wallet, trusted)` | `Wallet_setTrustedDaemon` | `true` only when the user marked the node as their own |
-| `nativeSetupBackgroundSync(wallet, syncType, password, cachePassword?): Boolean` | `Wallet_setupBackgroundSync` | `syncType` 0 = off (the app always uses 0: a background sync would keep a second copy of the wallet password) |
+| `nativeSetupBackgroundSync(wallet, syncType, password, cachePassword): Boolean` | `Wallet_setupBackgroundSync` | **Do not call this to switch background sync off.** The shipped engine (monero_c 0.18.4.6-RC2) ignores `syncType` — its disassembly loads `w1` with `2` (`BackgroundSync_CustomPassword`) before the virtual call — and builds `std::string(cache_password)` without a null check, so a null there is `strlen(NULL)` inside the engine and kills the process (that is the v1.0.0 CREATE WALLET crash). `cachePassword` is non-null in Kotlin and the shim maps null to `""`; the app itself no longer calls the export, and wallet2's default (`BackgroundSync_Off`) is what it wants. |
 
 `daemonAddress` example: `https://node.example:443`, `http://127.0.0.1:18081`.
 `proxyAddress` example: Orbot SOCKS5 `127.0.0.1:9050`; an empty string is a direct

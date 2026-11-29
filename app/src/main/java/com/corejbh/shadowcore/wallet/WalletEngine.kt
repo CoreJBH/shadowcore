@@ -296,9 +296,16 @@ class WalletEngine(
         )
         // Trusted only when the user says so: a public node is not.
         backend.setTrustedDaemon(handle, request.trustedDaemon)
-        // The app drives refresh itself; a cached background sync would keep a
-        // second wallet copy and a second password on disk.
-        backend.setupBackgroundSync(handle, 0, "", null)
+        // No setupBackgroundSync call here. The app drives refresh itself, so a
+        // cached background sync would only keep a second wallet copy and a
+        // second password on disk — and on the shipped engine the call is not
+        // the "switch it off" it looks like: monero_c 0.18.4.6-RC2 ignores the
+        // syncType argument (the disassembly passes BackgroundSync_CustomPassword
+        // unconditionally) and hands the cache password straight to std::string
+        // without a null check, so the null we sent was a strlen(NULL) inside
+        // libmonero_wallet2_api_c.so — a SIGSEGV that killed the process on the
+        // first CREATE WALLET (see verify.sh, step 7).
+        // wallet2's own default is BackgroundSync_Off, which is what we want.
         request.refreshFromHeight?.takeIf { it > 0L }?.let { backend.setRefreshFromHeight(handle, it) }
         startCheckpointLoop()
         return OpenResult.Opened(generation, backend.address(handle, 0, 0))

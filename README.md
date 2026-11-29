@@ -12,7 +12,7 @@ dark screen.
 </p>
 
 <p align="center">
-  <img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff6600?style=flat-square">
+  <img alt="Release v1.0.1" src="https://img.shields.io/badge/release-v1.0.1-ff6600?style=flat-square">
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square">
   <img alt="ABI arm64-v8a" src="https://img.shields.io/badge/ABI-arm64--v8a-38bdf8?style=flat-square">
   <img alt="RandomX, XMRig 6.27.0" src="https://img.shields.io/badge/RandomX-XMRig%206.27.0-fb8c00?style=flat-square">
@@ -23,21 +23,20 @@ dark screen.
 
 ## Download
 
-`v1.0.0` carries `shadowcore-v1.0.0-arm64-release.apk` — 34,489,547 bytes (32.9 MB),
-SHA-256 `7f906a8bf99fc68e23c3da81480f6c283905aa75fc5bda79a2df68a2cd727a82`. Take it from
-[Releases](../../releases/latest) and check it before installing:
+`v1.0.1` carries `shadowcore-v1.0.1-arm64-release.apk`; its SHA-256 is in that release's
+`SHA256SUMS.txt`. Take it from [Releases](../../releases/latest) and check it before
+installing:
 
 ```sh
-sha256sum shadowcore-v1.0.0-arm64-release.apk
-# 7f906a8bf99fc68e23c3da81480f6c283905aa75fc5bda79a2df68a2cd727a82
+sha256sum -c SHA256SUMS.txt --ignore-missing
 
-apksigner verify --print-certs shadowcore-v1.0.0-arm64-release.apk
+apksigner verify --print-certs shadowcore-v1.0.1-arm64-release.apk
 # Signer #1 certificate SHA-256 digest: 0bcfdef6741d10c6eedf17240f78f8bfad44c0351bd7f96db3196df223cfcaa2
 # CN=CoreJBH, OU=ShadowCore, RSA 4096
 ```
 
-The APK is signed with the release key, never the debug key. `versionCode` is 1 and
-`versionName` is `1.0.0`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only. ShadowCore is not
+The APK is signed with the release key, never the debug key. `versionCode` is 2 and
+`versionName` is `1.0.1`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only. ShadowCore is not
 on Google Play — on-device mining is not a Play policy fit — so the release lives on GitHub
 and in [Obtainium](https://github.com/ImranR98/Obtainium), which can follow this repository
 and install each new release.
@@ -61,12 +60,33 @@ NODE` put a link back; a typed address or a wallet-only node overrides it. See
 All text is English, all money is USD. There is no Korean string and no KRW anywhere:
 `tools/verify-english.py` fails the build if one appears.
 
-## Status — v1.0.0
+## Status — v1.0.1
+
+`v1.0.1` is the first-release fix pass, and it fixes what a real phone found:
+
+- **CREATE WALLET closed the app.** Every wallet open called
+  `MONERO_Wallet_setupBackgroundSync` with a null cache password. That export in the shipped
+  monero_c `0.18.4.6-RC2` ignores the `syncType` argument (it hard-codes
+  `BackgroundSync_CustomPassword`) and builds `std::string()` from the pointer without a null
+  check, so the null was a `strlen(NULL)` inside `libmonero_wallet2_api_c.so` — a SIGSEGV
+  right after the wallet file was created. Opening a wallet no longer calls that export at
+  all (wallet2's own default is `BackgroundSync_Off`, which is what the app wants), the shim
+  turns a null cache password into `""`, the Kotlin signature no longer accepts null, and
+  `native/wallet/verify.sh` step 7 fails the build if a jstring is forwarded as NULL again.
+- **The bottom tab bar hid its labels behind the three-button navigation bar.** The inset was
+  applied inside a fixed 76 dp row, leaving 28 dp for the indicator, icons and labels. The
+  inset is now outside the height, so the bar is 64 dp of real content above whatever inset
+  the device uses (gesture or three-button).
+- **The launcher icon was 1.5x too large.** The tesseract now covers 49.5 % of every icon
+  canvas — the same proportion PocketCore uses — instead of 75.5 %, so the round launcher
+  mask no longer clips the outer cube. `tools/make_icons.py` measures that ratio from the
+  artwork instead of assuming it.
+- **The header mark is the ShadowCore tesseract**, not the old Monero hexagon.
 
 The first published build carries the five screens, the `:miner` process, the power gates,
 the RPC layer, the network transport, the encrypted vault, the XMRig engine and the wallet
 engine (JNI contract, 38 calls, SIM fallback, vault-backed metadata and send journal) —
-277 unit tests, lint and the packaging checks pass on the release commit.
+320 unit tests, lint and the packaging checks pass on the release commit.
 
 **The mining engine is in the APK from the first build.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
 pages, GPLv3) is built into `app/src/main/jniLibs/arm64-v8a/libxmrig.so`; its source,
@@ -83,9 +103,10 @@ The wallet engine is monero_c `0.18.4.6-RC2` behind our own JNI shim:
 
 The JNI surface is frozen in [`docs/jni-interface.md`](docs/jni-interface.md); the Kotlin
 object is `com.corejbh.shadowcore.miner.NativeMiner` and its seven `native*` methods must
-keep their names because the C symbols are named after them. The shipped engine has not
-yet been run on a device in this repository's checks (no device attached during the build);
-the first real session is the smoke test in `docs/build.md`.
+keep their names because the C symbols are named after them. The repository's checks run
+without a device, so the first real session is the smoke test in `docs/build.md` — and
+v1.0.1 exists because that smoke test found the wallet crash described at the top of this
+section, not because the build was clean.
 
 ## Honest numbers
 
@@ -114,7 +135,7 @@ A release build needs `keystore/keystore.properties` (git-ignored) or the
 
 ## Install
 
-`shadowcore-v1.0.0-arm64-release.apk` from [Releases](../../releases/latest), or through
+`shadowcore-v1.0.1-arm64-release.apk` from [Releases](../../releases/latest), or through
 [Obtainium](https://github.com/ImranR98/Obtainium) pointed at this repository. Android 8.0
 (API 26) or newer, `arm64-v8a` only. ShadowCore is not on Google Play: on-device mining is
 not a Play policy fit.

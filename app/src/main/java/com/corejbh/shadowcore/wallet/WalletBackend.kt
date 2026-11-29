@@ -41,7 +41,12 @@ interface WalletBackend {
     ): Boolean
     fun setProxy(wallet: Long, proxyAddress: String): Boolean
     fun setTrustedDaemon(wallet: Long, trusted: Boolean)
-    fun setupBackgroundSync(wallet: Long, syncType: Int, password: String, cachePassword: String?): Boolean
+    /**
+     * `cachePassword` is not nullable on purpose: the engine's wrapper calls
+     * std::string() on it without a null check, so a null here is a segfault in
+     * libmonero_wallet2_api_c.so. "" means "no custom cache password".
+     */
+    fun setupBackgroundSync(wallet: Long, syncType: Int, password: String, cachePassword: String): Boolean
 
     fun setRefreshFromHeight(wallet: Long, height: Long)
     fun startRefresh(wallet: Long)
@@ -144,7 +149,7 @@ class NativeWalletBackend : WalletBackend {
         guard(Unit) { NativeWallet.nativeSetTrustedDaemon(wallet, trusted) }
     }
 
-    override fun setupBackgroundSync(wallet: Long, syncType: Int, password: String, cachePassword: String?): Boolean =
+    override fun setupBackgroundSync(wallet: Long, syncType: Int, password: String, cachePassword: String): Boolean =
         guard(false) { NativeWallet.nativeSetupBackgroundSync(wallet, syncType, password, cachePassword) }
 
     override fun setRefreshFromHeight(wallet: Long, height: Long) {
@@ -345,7 +350,7 @@ class SimulatedWalletBackend(
 
     override fun setTrustedDaemon(wallet: Long, trusted: Boolean) = Unit
 
-    override fun setupBackgroundSync(wallet: Long, syncType: Int, password: String, cachePassword: String?): Boolean =
+    override fun setupBackgroundSync(wallet: Long, syncType: Int, password: String, cachePassword: String): Boolean =
         wallets.containsKey(wallet)
 
     override fun setRefreshFromHeight(wallet: Long, height: Long) {

@@ -1,0 +1,7 @@
+v1.0.1 fixes what the first release broke on a real phone.
+
+CREATE WALLET no longer closes the app: the wallet engine was handed a null background-sync password on every open, which is a null-pointer read inside the shipped monero_c library. Opening a wallet never touches background sync now.
+
+The bottom tab bar keeps its full height above the Android three-button navigation bar instead of hiding the MINE / PULSE / WALLET / NODE / SETTINGS labels behind it.
+
+The launcher icon draws the tesseract at the same size as PocketCore, so the round launcher mask no longer clips the outer cube, and the header mark is the ShadowCore tesseract instead of the old Monero hexagon.

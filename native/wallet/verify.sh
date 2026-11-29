@@ -86,6 +86,25 @@ for lib in "$SHIM" "$ENGINE"; do
 done
 
 echo
+echo "### 7) null safety: no jstring reaches the engine as NULL"
+# The engine's C wrappers build std::string() straight from these pointers, so a
+# NULL is strlen(NULL) inside libmonero_wallet2_api_c.so: it kills the process
+# (that is what v1.0.0 did on CREATE WALLET, through setupBackgroundSync). Every
+# jstring the shim forwards must go through safe() or an explicit "".
+JNI_SRC="$PRJ/native/wallet/jni/shadowcore_wallet_jni.c"
+if grep -qE ':[[:space:]]*NULL\)' "$JNI_SRC"; then
+    echo "FAIL: a jstring from Kotlin is forwarded to the engine as NULL:"
+    grep -nE ':[[:space:]]*NULL\)' "$JNI_SRC"
+    fail=1
+else
+    echo "no jstring is forwarded as NULL -> OK"
+fi
+if ! grep -q 'safe(pw), safe(cache)' "$JNI_SRC"; then
+    echo "FAIL: nativeSetupBackgroundSync must pass safe(cache); the engine does not check it"
+    fail=1
+fi
+
+echo
 if [ "$fail" -eq 0 ]; then
     echo "RESULT: PASS"
 else
