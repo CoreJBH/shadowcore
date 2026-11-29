@@ -26,19 +26,19 @@ class NativeWalletSurfaceTest {
         "nativeStatus", "nativeConnected", "nativeBlockChainHeight", "nativeDaemonHeight",
         // keys / address / balance
         "nativeSeed", "nativeAddress", "nativeAddressValid", "nativeBalance",
-        "nativeUnlockedBalance", "nativeAddSubaddress", "nativeSubaddressLabel",
+        "nativeUnlockedBalance", "nativeAddSubaddress", "nativeSubaddressLabel", "nativeNumSubaddresses",
         // send
         "nativeCreateTransaction", "nativePendingStatus", "nativePendingFee", "nativePendingAmount",
         "nativePendingTxid", "nativePendingError", "nativePendingCommit", "nativeDisposeTransaction",
     )
 
     @Test
-    fun theContractIsThirtySevenNativeFunctions() {
+    fun theContractIsThirtyEightNativeFunctions() {
         val natives = NativeWallet::class.java.declaredMethods
             .filter { it.name.startsWith("native") && Modifier.isNative(it.modifiers) }
             .map { it.name }
             .toSet()
-        assertEquals(37, natives.size)
+        assertEquals(38, natives.size)
         assertEquals(expected, natives)
     }
 

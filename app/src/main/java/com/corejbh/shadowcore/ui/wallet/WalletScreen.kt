@@ -49,6 +49,7 @@ import com.corejbh.shadowcore.ui.components.LabelText
 import com.corejbh.shadowcore.ui.components.NoticeBand
 import com.corejbh.shadowcore.ui.components.ScCard
 import com.corejbh.shadowcore.ui.components.ScTextField
+import com.corejbh.shadowcore.ui.components.ScToggle
 import com.corejbh.shadowcore.ui.components.SectionHeader
 import com.corejbh.shadowcore.ui.components.ScreenColumn
 import com.corejbh.shadowcore.ui.components.TinyText
@@ -545,6 +546,9 @@ private fun LinksCard(state: WalletUiState, viewModel: WalletViewModel) {
     var tor by remember(settings.walletNodeTransport) {
         mutableStateOf(settings.walletNodeTransport == TransportKind.TOR)
     }
+    var rpcUser by remember(settings.walletNodeRpcUser) { mutableStateOf(settings.walletNodeRpcUser) }
+    var rpcPassword by remember { mutableStateOf("") }
+    var trusted by remember(settings.walletNodeTrusted) { mutableStateOf(settings.walletNodeTrusted) }
     val primary = state.wallet.addresses[0] ?: state.wallet.meta?.address
 
     ScCard(padding = 12.dp) {
@@ -658,6 +662,35 @@ private fun LinksCard(state: WalletUiState, viewModel: WalletViewModel) {
                         com.corejbh.shadowcore.ui.components.ScToggle(checked = tor, onCheckedChange = { tor = it })
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        ScTextField(
+                            value = rpcUser,
+                            onValueChange = { rpcUser = it },
+                            placeholder = "rpc user (optional)",
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        ScTextField(
+                            value = rpcPassword,
+                            onValueChange = { rpcPassword = it },
+                            placeholder = "rpc password (unchanged)",
+                            password = true,
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TinyText(
+                        if (trusted) "TRUSTED NODE \u00B7 YOUR OWN" else "PUBLIC NODE \u00B7 UNTRUSTED",
+                        color = if (trusted) GreenText else Dim,
+                        size = 7.6f,
+                    )
+                    com.corejbh.shadowcore.ui.components.ScToggle(checked = trusted, onCheckedChange = { trusted = it })
+                }
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                     Chip(
                         "SAVE WALLET NODE",
@@ -670,7 +703,12 @@ private fun LinksCard(state: WalletUiState, viewModel: WalletViewModel) {
                                 port = port.toIntOrNull() ?: 18089,
                                 tls = tls,
                                 tor = tor,
+                                rpcUser = rpcUser.trim(),
+                                // An untouched field keeps the stored password.
+                                rpcPassword = rpcPassword.takeIf { it.isNotEmpty() },
+                                trusted = trusted,
                             )
+                            rpcPassword = ""
                             editing = false
                         },
                     )

@@ -130,6 +130,7 @@ fun NodeScreen(graph: AppGraph, onOpenSettings: () -> Unit) {
                 },
             )
             ChainSyncCard(state)
+            RpcLoginCard(state, viewModel)
             LookupCard(state, viewModel)
             TransportCard(state, viewModel)
         }
@@ -263,6 +264,89 @@ private fun PresetsCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RpcLoginCard(state: NodeUiState, viewModel: NodeViewModel) {
+    var user by remember(state.settings.nodeRpcUser) { mutableStateOf(state.settings.nodeRpcUser) }
+    var password by remember { mutableStateOf("") }
+    val hasLogin = state.settings.nodeRpcUser.isNotEmpty() || state.rpcPasswordSet
+    ScCard(padding = 10.dp) {
+        SectionHeader("RPC LOGIN") {
+            Chip(
+                when {
+                    state.rpcPasswordSet && state.settings.nodeRpcUser.isNotEmpty() -> "USER + PASSWORD"
+                    state.settings.nodeRpcUser.isNotEmpty() -> "USER ONLY"
+                    state.rpcPasswordSet -> "PASSWORD ONLY"
+                    else -> "NONE"
+                },
+                tone = if (hasLogin) ChipTone.Green else ChipTone.Dim,
+                dot = hasLogin,
+                height = 17.dp,
+                fontSize = 7f,
+            )
+        }
+        TinyText(
+            "A monerod started with --rpc-login answers nothing without this pair. The wallet sends it " +
+                "when it connects; the password stays in the Keystore vault and is never shown again.",
+            color = Dim,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Column(Modifier.padding(top = 7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ScTextField(
+                value = user,
+                onValueChange = { user = it },
+                placeholder = "rpc user",
+                keyboardType = KeyboardType.Text,
+            )
+            ScTextField(
+                value = password,
+                onValueChange = { password = it },
+                placeholder = if (state.rpcPasswordSet) "password stored \u00B7 type to replace" else "rpc password",
+                password = true,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Chip(
+                    "SAVE LOGIN",
+                    tone = ChipTone.Orange,
+                    height = 22.dp,
+                    fontSize = 7.2f,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                        viewModel.setRpcLogin(user.trim(), password)
+                        password = ""
+                    },
+                )
+                if (state.rpcPasswordSet) {
+                    Chip(
+                        "CLEAR PASSWORD",
+                        tone = ChipTone.Dim,
+                        height = 22.dp,
+                        fontSize = 7.2f,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                            password = ""
+                            viewModel.clearRpcPassword()
+                        },
+                    )
+                }
+            }
+        }
+        Divider(Modifier.padding(top = 9.dp, bottom = 2.dp))
+        Row(
+            Modifier.fillMaxWidth().height(28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                LabelText("TRUSTED NODE", color = com.corejbh.shadowcore.ui.theme.Label)
+                TinyText(
+                    if (state.settings.nodeTrusted) "your node \u00B7 the wallet may rely on it"
+                    else "public node \u00B7 wallet trusts nothing it says",
+                    color = Dim,
+                )
+            }
+            ScToggle(checked = state.settings.nodeTrusted, onCheckedChange = viewModel::setTrusted)
         }
     }
 }

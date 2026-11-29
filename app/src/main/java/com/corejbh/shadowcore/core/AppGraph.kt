@@ -24,6 +24,7 @@ import com.corejbh.shadowcore.wallet.NativeWallet
 import com.corejbh.shadowcore.wallet.NativeWalletBackend
 import com.corejbh.shadowcore.wallet.SimulatedWalletBackend
 import com.corejbh.shadowcore.wallet.WalletBackend
+import com.corejbh.shadowcore.wallet.WalletDaemon
 import com.corejbh.shadowcore.wallet.WalletEngine
 import com.corejbh.shadowcore.wallet.WalletLinker
 import com.corejbh.shadowcore.wallet.WalletRepository
@@ -49,7 +50,9 @@ class AppGraph(context: Context) {
     val vault: KeyVault = TinkKeyVault(appContext)
 
     private val transport: NetworkTransport = OkHttpTransport { settingsRepository.state.value }
-    private val daemon = MoneroDaemon(transport, log)
+    private val daemon = MoneroDaemon(transport, log) { current ->
+        WalletDaemon.rpcUser(current) to WalletDaemon.rpcPassword(vault, current)
+    }
 
     private val fallbackSource = XmrChainSource(transport, log)
     val chain = ChainRepository(daemon, fallbackSource, { settingsRepository.state.value }, log)
@@ -77,6 +80,7 @@ class AppGraph(context: Context) {
     val wallet = WalletRepository(
         engine = walletEngine,
         store = WalletStore(vault),
+        vault = vault,
         settings = settingsRepository.state,
         log = log,
         scope = scope,

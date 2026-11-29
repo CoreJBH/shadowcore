@@ -4,7 +4,7 @@ Phase 2's `WALLET` tab talks to Monero through two shared libraries:
 
 ```
 app/src/main/jniLibs/arm64-v8a/libmonero_wallet2_api_c.so   monero_c v0.18.4.6-RC2, stripped
-app/src/main/jniLibs/arm64-v8a/libshadowcore_wallet.so      our JNI shim (27 KB)
+app/src/main/jniLibs/arm64-v8a/libshadowcore_wallet.so      our JNI shim (28 KB)
 ```
 
 `NativeWallet` (`app/src/main/java/com/corejbh/shadowcore/wallet/NativeWallet.kt`)
@@ -21,7 +21,7 @@ choice: rename it and `System.loadLibrary("shadowcore_wallet")` fails with
 | Engine | `MrCyjaneK/monero_c` `v0.18.4.6-RC2`, `aarch64-linux-android` release binary (Monero 0.18.4.6 sources) |
 | Engine build metadata | NDK r28c, `android:minSdkVersion` 21, built 2026, id 13676358 |
 | `libmonero_wallet2_api_c.so` | 23,480,680 B, sha256 `f0503068f2a8258d3b5af5a6d37a10c0bdb02315615dc09232116b84e07c6c54` |
-| `libshadowcore_wallet.so` | built from `jni/shadowcore_wallet_jni.c` in this directory, NDK 30.0.16248370, `aarch64-linux-android26` |
+| `libshadowcore_wallet.so` | built from `jni/shadowcore_wallet_jni.c` + `monero-api/monero_wallet2_api_c_dispose.cpp` in this directory, NDK 30.0.16248370, `aarch64-linux-android26` |
 | License | monero_c: LGPL-3.0 (`licenses/LGPL-3.0-monero_c.txt`); Monero inside it: BSD-3-Clause; the shim: GPL-3.0 (this project) |
 
 The unstripped engine original (38 MB) is not in git. To rebuild from scratch:
@@ -44,12 +44,15 @@ matching binary is taken from the release above.
 
 | Path | Content |
 |---|---|
-| `jni/shadowcore_wallet_jni.c` | the 37 JNI functions; no C++ runtime, no state, strings freed with `MONERO_free` |
+| `jni/shadowcore_wallet_jni.c` | the 38 JNI functions; plain C, no state, strings freed with `MONERO_free` |
 | `monero-api/` | the monero_c C API (header + implementation) this shim is compiled and verified against |
+| `monero-api/monero_wallet2_api_c_dispose.cpp` | the one C++ translation unit: `MONERO_Wallet_disposeTransaction`, the export monero_c 0.18.4.6 never wrote |
+| `monero-api/wallet2_api.h` | the pinned Monero C++ header that unit needs (`monero-api/VENDORED.md` records its provenance) |
+| `tools/verify-tx-dispose.py` | proves the compiled dispose call uses the engine's own vtable slot |
 | `build.sh` | strip the engine, compile the shim with 16 KB alignment, run `verify.sh` |
 | `verify.sh` | ELF/16 KB, SONAME/`DT_NEEDED`, shim-imports-vs-engine-exports, JNI surface, build-path leak, sizes and hashes |
 | `tools/elfcheck.py` | an independent ELF64 parser used by `verify.sh` (not `readelf`) |
-| `docs/JNI-INTERFACE.md` | the 37-call contract, threading rules, error model |
+| `docs/JNI-INTERFACE.md` | the 38-call contract, threading rules, error model |
 | `docs/SECURITY-CHECKLIST.md` | the key/mnemonic and network checklist the implementation answers |
 
 ## Runtime rules the native side depends on
@@ -59,7 +62,9 @@ matching binary is taken from the release above.
   poll. `WalletEngineTest.startingTheScanIsSerialisedWithEveryOtherNativeCall` is the
   regression test for that rule.
 - **`PendingTransaction` is not a GC object.** Every path that creates one disposes it
-  (`prepareSend` failure, `commit` success/failure/expiry, `discard`, `close`).
+  (`prepareSend` failure, `commit` success/failure/expiry, `discard`, `close`), with
+  `MONERO_Wallet_disposeTransaction(wallet, pending)` — never with `MONERO_free`,
+  which skips the C++ destructor and frees a `new`-allocated object through `free()`.
 - **Strings.** Every `const char*` the C API returns comes from `strdup`, so
   `MONERO_free` (which is `free`) is the matching release. The shim copies each one
   into a Java string immediately.

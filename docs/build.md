@@ -77,22 +77,25 @@ Phase 2 ships two more libraries, both `arm64-v8a`, both 16 KB aligned:
 | File | Size | SHA-256 |
 |---|---|---|
 | `app/src/main/jniLibs/arm64-v8a/libmonero_wallet2_api_c.so` | 23,480,680 B | `f0503068f2a8258d3b5af5a6d37a10c0bdb02315615dc09232116b84e07c6c54` |
-| `app/src/main/jniLibs/arm64-v8a/libshadowcore_wallet.so` | 27,288 B | `9ae72bd0de75bdde63eb05a418f1583f779b5e777f6d2d6ad3a25476f55591ce` |
+| `app/src/main/jniLibs/arm64-v8a/libshadowcore_wallet.so` | 27,976 B | `f3c5dc52828d08e37c1fa328dff935f58b134e68b51dbd300dbfa1f29f9efb63` |
 
 The first is the monero_c v0.18.4.6-RC2 release binary (LGPL-3.0, stripped); the
-second is the JNI shim compiled from `native/wallet/jni/shadowcore_wallet_jni.c`. The
+second is the JNI shim compiled from `native/wallet/jni/shadowcore_wallet_jni.c` plus
+`native/wallet/monero-api/monero_wallet2_api_c_dispose.cpp` (the `PendingTransaction`
+wrapper the engine does not export). The
 shim's `DT_NEEDED` names the engine, and Android resolves that by SONAME, so neither
 file may be renamed. `native/wallet/README.md` records provenance; `native/wallet/build.sh`
 strips the engine, compiles the shim and verifies the pair:
 
 ```sh
 sh native/wallet/build.sh
-sh native/wallet/verify.sh              # ELF/16 KB, SONAME, ABI, JNI surface, path leak
-tools/verify-jni-abi.sh                 # both NativeMiner (7) and NativeWallet (37)
+sh native/wallet/verify.sh              # ELF/16 KB, SONAME, ABI, dispose vtable, JNI surface, path leak
+tools/verify-jni-abi.sh                 # both NativeMiner (7) and NativeWallet (38)
 ```
 
 `libc++_shared.so` is deliberately **not** shipped: neither library needs it (the
-engine static-links the C++ runtime and the shim is plain C), so the `DT_NEEDED` list of
+engine static-links the C++ runtime, and the shim's one C++ unit links the static
+libc++ with `-static-libstdc++`), so the `DT_NEEDED` list of
 the payload is `libc/libm/libdl/liblog` plus the engine for the shim. If a future engine
 build starts to need it, a 16 KB `libc++_shared.so` has to be placed in `jniLibs/` and
 `system/loadLibrary` order adjusted; `native/wallet/verify.sh` fails when that happens.

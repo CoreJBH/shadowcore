@@ -6,7 +6,7 @@
 #   2. DT_NEEDED set (no libc++_shared, no surprise deps) and the SONAME the
 #      loader resolves DT_NEEDED by
 #   3. every MONERO_* the shim imports is exported by the engine (ABI compatibility)
-#   4. the 37 JNI exports of NativeWallet, signature-checked against the Kotlin
+#   4. the 38 JNI exports of NativeWallet, signature-checked against the Kotlin
 #      declarations by tools/verify-jni-abi.sh
 #   5. no build path from this machine leaked into either library
 set -eu
@@ -60,8 +60,12 @@ else
 fi
 
 echo
-echo "### 4) JNI surface (37 calls, Kotlin signature vs C signature vs .so symbol)"
+echo "### 4) JNI surface (38 calls, Kotlin signature vs C signature vs .so symbol)"
 NDK="$NDK" bash "$PRJ/tools/verify-jni-abi.sh" "$SHIM" || fail=1
+
+echo
+echo "### 4b) PendingTransaction dispose: vtable slot vs the engine's own wrappers"
+python3 "$PRJ/native/wallet/tools/verify-tx-dispose.py" "$SHIM" "$ENGINE" "$TC" "$PRJ" || fail=1
 
 echo
 echo "### 5) build-path leak"

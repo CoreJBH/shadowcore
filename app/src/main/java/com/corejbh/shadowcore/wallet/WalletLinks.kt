@@ -2,6 +2,7 @@ package com.corejbh.shadowcore.wallet
 
 import com.corejbh.shadowcore.data.settings.AppSettings
 import com.corejbh.shadowcore.model.TransportKind
+import com.corejbh.shadowcore.model.VaultKey
 
 /**
  * The two automatic links between the tabs, and the rules that let a user break
@@ -24,6 +25,12 @@ object WalletLinks {
         val tls: Boolean,
         val transport: TransportKind,
         val followed: Boolean,
+        /** The daemon's `--rpc-login` user name; empty means no login. */
+        val user: String = "",
+        /** True only for a node the user runs and vouches for. */
+        val trusted: Boolean = false,
+        /** Vault key of that daemon's RPC password (never the password itself). */
+        val passwordKey: VaultKey = VaultKey.NODE_RPC_PASSWORD,
     ) {
         val url: String
             get() = "${if (tls) "https" else "http"}://$host:$port"
@@ -49,6 +56,9 @@ object WalletLinks {
                 tls = settings.walletNodeTls,
                 transport = settings.walletNodeTransport,
                 followed = false,
+                user = settings.walletNodeRpcUser.trim(),
+                trusted = settings.walletNodeTrusted,
+                passwordKey = VaultKey.WALLET_NODE_RPC_PASSWORD,
             )
         } else {
             Endpoint(
@@ -57,6 +67,9 @@ object WalletLinks {
                 tls = settings.nodeTls,
                 transport = settings.transport,
                 followed = true,
+                user = settings.nodeRpcUser.trim(),
+                trusted = settings.nodeTrusted,
+                passwordKey = VaultKey.NODE_RPC_PASSWORD,
             )
         }
     }

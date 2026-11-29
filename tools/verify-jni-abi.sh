@@ -4,7 +4,7 @@
 #
 #   tools/verify-jni-abi.sh                     # both libraries
 #   tools/verify-jni-abi.sh libxmrig.so         # the 7 NativeMiner symbols
-#   tools/verify-jni-abi.sh libshadowcore_wallet.so   # the 37 NativeWallet calls
+#   tools/verify-jni-abi.sh libshadowcore_wallet.so   # the 38 NativeWallet calls
 #
 # Exit 0 with a notice when a library is not present (a fresh checkout before the
 # native payload lands).
@@ -62,7 +62,7 @@ check_symbols() {
   echo "verify-jni-abi: all $# JNI symbols exported by $(basename "${lib}")"
 }
 
-# The wallet surface: 37 names, each Kotlin `external fun` matched position for
+# The wallet surface: 38 names, each Kotlin `external fun` matched position for
 # position against the C JNI function (a wrong count or type is a crash on the
 # device, not a compile error).
 check_wallet_surface() {

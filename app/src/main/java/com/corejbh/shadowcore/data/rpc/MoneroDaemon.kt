@@ -7,6 +7,7 @@ import com.corejbh.shadowcore.telemetry.LocalLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.CertificatePinner
+import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,6 +26,13 @@ import java.io.IOException
 class MoneroDaemon(
     private val transport: NetworkTransport,
     private val log: LocalLog,
+    /**
+     * The daemon's `--rpc-login` pair for this endpoint, read per call: the
+     * password lives in the Keystore vault, never in the settings. Returns
+     * empty strings when the node needs no login (the default, and what the
+     * tests use).
+     */
+    private val credentials: suspend (AppSettings) -> Pair<String, String> = { "" to "" },
 ) {
     suspend fun getInfo(settings: AppSettings): RpcResult<ChainSnapshot> {
         val result = call(settings, "get_info")
@@ -177,6 +185,14 @@ class MoneroDaemon(
             .post(payload.toString().toRequestBody(JSON))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
+            .apply {
+                // A monerod started with --rpc-login answers 401 to everything,
+                // including get_info, until the pair is presented.
+                val (user, password) = credentials(settings)
+                if (user.isNotEmpty() || password.isNotEmpty()) {
+                    header("Authorization", Credentials.basic(user, password))
+                }
+            }
             .build()
 
         val started = System.nanoTime()
@@ -232,7 +248,6 @@ class MoneroDaemon(
 
     private fun JSONObject.optIntOrNull(key: String): Int? =
         if (has(key) && !isNull(key)) optInt(key, -1).takeIf { it >= 0 } else null
-
     private fun parseHeader(header: JSONObject): BlockInfo = BlockInfo(
         height = header.optLong("height", 0),
         hash = header.optString("hash", ""),

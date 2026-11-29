@@ -87,6 +87,9 @@ internal object NativeWallet {
     external fun nativeAddSubaddress(wallet: Long, accountIndex: Int, label: String)
     external fun nativeSubaddressLabel(wallet: Long, accountIndex: Int, addressIndex: Int): String?
 
+    /** `Wallet_numSubaddresses`: the primary one is included in the count. */
+    external fun nativeNumSubaddresses(wallet: Long, accountIndex: Int): Long
+
     // ------------------------------------------------------------ send
 
     external fun nativeCreateTransaction(
@@ -100,5 +103,11 @@ internal object NativeWallet {
     external fun nativePendingTxid(pending: Long): String?
     external fun nativePendingError(pending: Long): String?
     external fun nativePendingCommit(pending: Long): Boolean
-    external fun nativeDisposeTransaction(pending: Long)
+
+    /**
+     * Destroys a `PendingTransaction`. The wallet handle is part of the call:
+     * the engine has no free function for this object, so the shim makes the
+     * `wallet->disposeTransaction(pending)` call itself.
+     */
+    external fun nativeDisposeTransaction(wallet: Long, pending: Long)
 }

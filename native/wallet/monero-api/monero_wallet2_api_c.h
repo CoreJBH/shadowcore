@@ -730,6 +730,17 @@ extern ADDAPI bool MONERO_Wallet_submitTransaction(void* wallet_ptr, const char*
 extern ADDAPI bool MONERO_Wallet_submitTransactionUR(void* wallet_ptr, const char* input);
 extern ADDAPI bool MONERO_Wallet_submitTransactionHex(void* wallet_ptr, const char* hex);
 //     virtual void disposeTransaction(PendingTransaction * t) = 0;
+//
+// ShadowCore addition - the one export monero_c 0.18.4.6 does not have.
+// The prebuilt libmonero_wallet2_api_c.so we ship exports no
+// MONERO_Wallet_disposeTransaction, and rebuilding monero_c is out of scope, so
+// the wrapper is provided by our own C++ translation unit
+// (monero_wallet2_api_c_dispose.cpp, compiled into libshadowcore_wallet.so)
+// instead of by the engine. Same signature monero_c would have generated, so a
+// later engine that does export it needs no Kotlin or JNI change. Everything
+// else in this file is the vendored monero_c source: its sha256 is the one
+// monero_checksum.c records, this block is the only local change.
+extern ADDAPI void MONERO_Wallet_disposeTransaction(void* wallet_ptr, void* pendingTx_ptr);
 //     virtual uint64_t estimateTransactionFee(const std::vector<std::pair<std::string, uint64_t>> &destinations,
 //                                             PendingTransaction::Priority priority) const = 0;
 //     virtual bool hasUnknownKeyImages() const = 0;

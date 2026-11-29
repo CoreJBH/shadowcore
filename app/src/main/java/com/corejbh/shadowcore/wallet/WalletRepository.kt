@@ -1,6 +1,7 @@
 package com.corejbh.shadowcore.wallet
 
 import com.corejbh.shadowcore.data.settings.AppSettings
+import com.corejbh.shadowcore.data.vault.KeyVault
 import com.corejbh.shadowcore.telemetry.LocalLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,7 @@ object WalletPolicy {
 class WalletRepository(
     private val engine: WalletEngine,
     private val store: WalletStore,
+    private val vault: KeyVault,
     private val settings: StateFlow<AppSettings>,
     private val log: LocalLog,
     private val scope: CoroutineScope,
@@ -120,26 +122,51 @@ class WalletRepository(
                 if (key == applied) return@collect
                 appliedLink = key
                 if (!engine.isOpen) return@collect
-                val ok = runCatching {
-                    engine.reconnect(
-                        daemon = WalletDaemon.endpoint(current),
-                        useSsl = WalletDaemon.useSsl(current),
-                        proxy = WalletDaemon.proxy(current),
-                    )
-                }.getOrDefault(false)
-                if (!ok) log.warn("wallet", "node re-link failed")
+                applyLink(current)
             }
         }
     }
 
     private var started = false
 
-    /** The endpoint the open session currently talks to, as a comparable key. */
+    /**
+     * The endpoint the open session currently talks to, as a comparable key.
+     * The login user name and the trust flag are part of it: changing either
+     * re-points the session, the way a new host does.
+     */
     private var appliedLink: String? = null
 
     private fun linkKey(current: AppSettings): String {
         val endpoint = WalletLinks.walletEndpoint(current)
-        return "${endpoint.url}|${endpoint.transport}|${current.torHost.trim()}:${current.torPort}"
+        return "${endpoint.url}|${endpoint.transport}|${current.torHost.trim()}:${current.torPort}" +
+            "|${endpoint.user}|${endpoint.trusted}"
+    }
+
+    /**
+     * Re-points the open session at the current endpoint with its current
+     * login. Called by the settings collector, and by the NODE screen after an
+     * RPC password change (a vault write is not a settings change, so nothing
+     * would notice it otherwise).
+     */
+    suspend fun relink() {
+        val current = settings.value
+        appliedLink = linkKey(current)
+        if (!engine.isOpen) return
+        applyLink(current)
+    }
+
+    private suspend fun applyLink(current: AppSettings) {
+        val ok = runCatching {
+            engine.reconnect(
+                daemon = WalletDaemon.endpoint(current),
+                useSsl = WalletDaemon.useSsl(current),
+                proxy = WalletDaemon.proxy(current),
+                daemonUser = WalletDaemon.rpcUser(current),
+                daemonPassword = WalletDaemon.rpcPassword(vault, current),
+                trustedDaemon = WalletDaemon.trusted(current),
+            )
+        }.getOrDefault(false)
+        if (!ok) log.warn("wallet", "node re-link failed")
     }
 
     /**
@@ -190,6 +217,9 @@ class WalletRepository(
                 useSsl = WalletDaemon.useSsl(current),
                 network = networkOf(meta.network),
                 proxy = WalletDaemon.proxy(current),
+                daemonUser = WalletDaemon.rpcUser(current),
+                daemonPassword = WalletDaemon.rpcPassword(vault, current),
+                trustedDaemon = WalletDaemon.trusted(current),
                 generate = false,
             ),
         )
@@ -264,6 +294,9 @@ class WalletRepository(
 
     private suspend fun generateWallet(meta: WalletMeta, password: String, passphrase: String): String? {
         val current = settings.value
+        val daemonUser = WalletDaemon.rpcUser(current)
+        val daemonPassword = WalletDaemon.rpcPassword(vault, current)
+        val trusted = WalletDaemon.trusted(current)
         val request = {
             name: String,
             generate: Boolean,
@@ -276,6 +309,9 @@ class WalletRepository(
                 useSsl = WalletDaemon.useSsl(current),
                 network = networkOf(meta.network),
                 proxy = WalletDaemon.proxy(current),
+                daemonUser = daemonUser,
+                daemonPassword = daemonPassword,
+                trustedDaemon = trusted,
                 restore = restore,
                 generate = generate,
             )
@@ -381,6 +417,9 @@ class WalletRepository(
                     useSsl = WalletDaemon.useSsl(current),
                     network = networkOf(meta.network),
                     proxy = WalletDaemon.proxy(current),
+                    daemonUser = WalletDaemon.rpcUser(current),
+                    daemonPassword = WalletDaemon.rpcPassword(vault, current),
+                    trustedDaemon = WalletDaemon.trusted(current),
                     restore = WalletEngine.Restore(seed, height, passphrase),
                     generate = false,
                     refreshFromHeight = height.takeIf { it > 0L },

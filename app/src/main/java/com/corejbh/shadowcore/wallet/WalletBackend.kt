@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicReference
 enum class BackendKind { NATIVE, SIMULATED }
 
 /**
- * The 37 engine calls the wallet needs, as Kotlin sees them.
+ * The 38 engine calls the wallet needs, as Kotlin sees them.
  *
  * Two implementations: [NativeWalletBackend] over JNI, and
  * [SimulatedWalletBackend] for the development builds and unit tests where the
@@ -60,6 +60,9 @@ interface WalletBackend {
     fun addSubaddress(wallet: Long, account: Int, label: String)
     fun subaddressLabel(wallet: Long, account: Int, index: Int): String?
 
+    /** The account's subaddress count, the primary one included; 0 when unknown. */
+    fun numSubaddresses(wallet: Long, account: Int): Long
+
     fun createTransaction(
         wallet: Long, dstAddress: String, paymentId: String, amount: Long, priority: Int,
         subaddrAccount: Int,
@@ -70,7 +73,9 @@ interface WalletBackend {
     fun pendingTxid(pending: Long): String?
     fun pendingError(pending: Long): String?
     fun pendingCommit(pending: Long): Boolean
-    fun disposeTransaction(pending: Long)
+
+    /** Releases a pending transaction. Always called with its wallet's handle. */
+    fun disposeTransaction(wallet: Long, pending: Long)
 }
 
 /**
@@ -178,6 +183,9 @@ class NativeWalletBackend : WalletBackend {
     override fun subaddressLabel(wallet: Long, account: Int, index: Int): String? =
         guard(null) { NativeWallet.nativeSubaddressLabel(wallet, account, index) }
 
+    override fun numSubaddresses(wallet: Long, account: Int): Long =
+        guard(0L) { NativeWallet.nativeNumSubaddresses(wallet, account) }
+
     override fun createTransaction(
         wallet: Long, dstAddress: String, paymentId: String, amount: Long, priority: Int, subaddrAccount: Int,
     ): Long = guard(0L) {
@@ -190,8 +198,8 @@ class NativeWalletBackend : WalletBackend {
     override fun pendingTxid(pending: Long): String? = guard(null) { NativeWallet.nativePendingTxid(pending) }
     override fun pendingError(pending: Long): String? = guard(null) { NativeWallet.nativePendingError(pending) }
     override fun pendingCommit(pending: Long): Boolean = guard(false) { NativeWallet.nativePendingCommit(pending) }
-    override fun disposeTransaction(pending: Long) {
-        guard(Unit) { NativeWallet.nativeDisposeTransaction(pending) }
+    override fun disposeTransaction(wallet: Long, pending: Long) {
+        guard(Unit) { NativeWallet.nativeDisposeTransaction(wallet, pending) }
     }
 }
 
@@ -389,6 +397,11 @@ class SimulatedWalletBackend(
     override fun subaddressLabel(wallet: Long, account: Int, index: Int): String? =
         wallets[wallet]?.labels?.get(index)
 
+    override fun numSubaddresses(wallet: Long, account: Int): Long {
+        val entry = wallets[wallet] ?: return 0L
+        return synchronized(lock) { entry.nextIndex.toLong() }
+    }
+
     override fun createTransaction(
         wallet: Long, dstAddress: String, paymentId: String, amount: Long, priority: Int, subaddrAccount: Int,
     ): Long {
@@ -440,7 +453,7 @@ class SimulatedWalletBackend(
         return true
     }
 
-    override fun disposeTransaction(pending: Long) {
+    override fun disposeTransaction(wallet: Long, pending: Long) {
         pendings.remove(pending)
     }
 

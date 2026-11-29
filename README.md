@@ -32,7 +32,7 @@ All text is English, all money is USD. There is no Korean string and no KRW anyw
 ## Status — M0
 
 The app skeleton, the five screens, the `:miner` process, the power gates, the RPC layer,
-the network transport, the encrypted vault and the wallet engine (JNI contract, 37 calls,
+the network transport, the encrypted vault and the wallet engine (JNI contract, 38 calls,
 SIM fallback, vault-backed metadata and send journal) are implemented and tested.
 
 **The mining engine is in this repository from M0.** XMRig 6.27.0 (`arm64-v8a`, 16 KB

@@ -18,8 +18,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-/** An in-memory stand-in for the Tink vault, the same interface the app uses. */
-private class FakeVault : KeyVault {
+/** An in-memory stand-in for the Tink vault, the same interface the app uses. */private class FakeVault : KeyVault {
     val values = mutableMapOf<VaultKey, ByteArray>()
 
     override suspend fun put(key: VaultKey, value: ByteArray) {
@@ -42,7 +41,7 @@ class WalletRepositoryTest {
     private val seed25 = "lamb orbit tidal ember basin quiet vivid cobalt ridge signal harbor mossy " +
         "tundra velvet zephyr amber birch cider drift fjord glint hollow ivory juniper walnut"
 
-    private class Harness(
+private class Harness(
         val vault: FakeVault,
         val settings: MutableStateFlow<AppSettings>,
         val engine: WalletEngine,
@@ -50,13 +49,19 @@ class WalletRepositoryTest {
         val repository: WalletRepository,
     )
 
-    private fun harness(scope: TestScope, settings: MutableStateFlow<AppSettings> = MutableStateFlow(AppSettings())): Harness {
+    private fun harness(
+        scope: TestScope,
+        settings: MutableStateFlow<AppSettings> = MutableStateFlow(AppSettings()),
+        /** Wraps the simulated backend, for tests that watch the engine calls. */
+        wrap: ((WalletBackend) -> WalletBackend)? = null,
+    ): Harness {
         val root = Files.createTempDirectory("shadowcore-repo").toFile()
-        val backend = SimulatedWalletBackend(
+        val simulated = SimulatedWalletBackend(
             clock = { now },
             startHeight = 3_400_000L,
             targetHeight = 3_521_480L,
         )
+        val backend: WalletBackend = wrap?.invoke(simulated) ?: simulated
         val engine = WalletEngine(
             layout = WalletEngine.WalletLayout(File(root, "wallet"), File(root, "wallet-bg")),
             io = scope.backgroundScope,
@@ -68,6 +73,7 @@ class WalletRepositoryTest {
         val repository = WalletRepository(
             engine = engine,
             store = WalletStore(vault),
+            vault = vault,
             settings = settings,
             log = LocalLog(),
             scope = scope.backgroundScope,
@@ -201,8 +207,49 @@ class WalletRepositoryTest {
     }
 
     @Test
-    fun theMaxAmountLeavesTheFeeBack() = runTest {
-        val h = harness(this)
+    fun theRpcLoginFromTheNodeTabReachesTheEngine() = runTest {
+        lateinit var recorder: RecordingBackend
+        val settings = MutableStateFlow(AppSettings(nodeRpcUser = "worker", nodeTrusted = true))
+        val h = harness(this, settings) { inner -> RecordingBackend(inner).also { recorder = it } }
+        h.vault.putText(VaultKey.NODE_RPC_PASSWORD, "s3cret")
+
+        h.repository.create("password1", "")
+
+        assertEquals("worker", recorder.user)
+        assertEquals("s3cret", recorder.password)
+        assertEquals(true, recorder.trusted)
+        assertEquals(
+            "the standard scan is the only one a public-facing node can serve",
+            false, recorder.lightWallet,
+        )
+    }
+
+    @Test
+    fun aWalletOnlyNodeKeepsItsOwnLogin() = runTest {
+        lateinit var recorder: RecordingBackend
+        val settings = MutableStateFlow(
+            AppSettings(
+                nodeRpcUser = "noderpc",
+                nodeTrusted = false,
+                walletNodeFollow = false,
+                walletNodeHost = "192.168.0.24",
+                walletNodeRpcUser = "walletrpc",
+                walletNodeTrusted = true,
+            ),
+        )
+        val h = harness(this, settings) { inner -> RecordingBackend(inner).also { recorder = it } }
+        h.vault.putText(VaultKey.WALLET_NODE_RPC_PASSWORD, "walletpw")
+        h.vault.putText(VaultKey.NODE_RPC_PASSWORD, "nodepw")
+
+        h.repository.create("password1", "")
+
+        assertEquals("walletrpc", recorder.user)
+        assertEquals("walletpw", recorder.password)
+        assertEquals(true, recorder.trusted)
+    }
+
+    @Test
+    fun theMaxAmountLeavesTheFeeBack() = runTest {        val h = harness(this)
         h.repository.create("password1", "")
         val max = h.repository.maxSpendable("4" + "B".repeat(94), WalletEngine.Priority.MEDIUM)
         assertNotNull(max)
@@ -226,6 +273,7 @@ class WalletRepositoryTest {
         val reopened = WalletRepository(
             engine = first.engine,
             store = WalletStore(first.vault),
+            vault = first.vault,
             settings = settings,
             log = LocalLog(),
             scope = backgroundScope,
@@ -248,6 +296,7 @@ class WalletRepositoryTest {
         val reopened = WalletRepository(
             engine = h.engine,
             store = WalletStore(h.vault),
+            vault = h.vault,
             settings = h.settings,
             log = LocalLog(),
             scope = backgroundScope,
@@ -267,5 +316,35 @@ class WalletRepositoryTest {
         assertTrue(h.repository.state.value.meta!!.seedBackedUp)
         val meta = WalletMetaCodec.decode(h.vault.getText(VaultKey.WALLET_META)!!)!!
         assertTrue(meta.seedBackedUp)
+    }
+}
+
+/** Watches the network the engine was told to use, for the RPC-login tests. */
+private class RecordingBackend(private val inner: WalletBackend) : WalletBackend by inner {
+    var user: String? = null
+        private set
+    var password: String? = null
+        private set
+    var trusted: Boolean? = null
+        private set
+    var lightWallet: Boolean? = null
+        private set
+    var daemon: String? = null
+        private set
+
+    override fun initNetwork(
+        wallet: Long, daemonAddress: String, daemonUser: String, daemonPassword: String,
+        useSsl: Boolean, lightWallet: Boolean, proxyAddress: String,
+    ): Boolean {
+        daemon = daemonAddress
+        user = daemonUser
+        password = daemonPassword
+        this.lightWallet = lightWallet
+        return inner.initNetwork(wallet, daemonAddress, daemonUser, daemonPassword, useSsl, lightWallet, proxyAddress)
+    }
+
+    override fun setTrustedDaemon(wallet: Long, trusted: Boolean) {
+        this.trusted = trusted
+        inner.setTrustedDaemon(wallet, trusted)
     }
 }

@@ -13,6 +13,10 @@
 #       IS in git (app/src/main/jniLibs/...); this script only needs the
 #       unstripped original when you re-create it. See README.md.
 #   native/wallet/monero-api/                 the C API the shim compiles against
+#       monero_wallet2_api_c.h                    monero_c's C surface, with one local
+#                                                 addition: MONERO_Wallet_disposeTransaction
+#       monero_wallet2_api_c_dispose.cpp          that wrapper's implementation (C++)
+#       wallet2_api.h                             the pinned C++ header it includes
 #   native/wallet/jni/shadowcore_wallet_jni.c our shim
 #
 # Outputs
@@ -49,17 +53,27 @@ else
     exit 1
 fi
 
-echo "== 2/3 compile JNI shim (aarch64-linux-android${API}, 16 KB pages)"
-"$TC/bin/aarch64-linux-android${API}-clang" \
-    -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden \
-    -D_FORTIFY_SOURCE=2 \
-    -I"$API_DIR" \
-    "$PRJ/native/wallet/jni/shadowcore_wallet_jni.c" \
+echo "== 2/3 compile JNI shim + the dispose wrapper (aarch64-linux-android${API}, 16 KB pages)"
+OBJ=${OBJ:-$PRJ/build/native-wallet}
+mkdir -p "$OBJ"
+CFLAGS="-fPIC -O2 -Wall -Wextra -fvisibility=hidden -D_FORTIFY_SOURCE=2 -I$API_DIR"
+# The shim itself is plain C. monero_wallet2_api_c_dispose.cpp is the one C++
+# translation unit (MONERO_Wallet_disposeTransaction, which the engine does not
+# export); it is compiled with -fno-rtti and linked against the static libc++, so
+# the payload still has no libc++_shared.so dependency. (Exceptions stay enabled
+# only because wallet2_api.h has an inline virtual that throws; nothing here
+# throws, and an exception from the engine aborts inside monero_c regardless.)
+"$TC/bin/aarch64-linux-android${API}-clang" $CFLAGS \
+    -c "$PRJ/native/wallet/jni/shadowcore_wallet_jni.c" -o "$OBJ/shadowcore_wallet_jni.o"
+"$TC/bin/aarch64-linux-android${API}-clang++" $CFLAGS -std=c++17 -fno-rtti \
+    -c "$API_DIR/monero_wallet2_api_c_dispose.cpp" -o "$OBJ/monero_wallet2_api_c_dispose.o"
+"$TC/bin/aarch64-linux-android${API}-clang++" \
+    -shared -static-libstdc++ -Wl,--no-undefined \
+    "$OBJ/shadowcore_wallet_jni.o" "$OBJ/monero_wallet2_api_c_dispose.o" \
     -o "$ABI_DIR/libshadowcore_wallet.so" \
     -L"$ABI_DIR" -lmonero_wallet2_api_c -llog \
     -Wl,-soname,libshadowcore_wallet.so \
-    -Wl,-z,max-page-size=16384 -Wl,-z,relro -Wl,-z,now -Wl,--build-id=sha1 \
-    -Wl,--no-undefined
+    -Wl,-z,max-page-size=16384 -Wl,-z,relro -Wl,-z,now -Wl,--build-id=sha1
 
 echo "== 3/3 verify"
 NDK="$NDK" bash "$PRJ/native/wallet/verify.sh"

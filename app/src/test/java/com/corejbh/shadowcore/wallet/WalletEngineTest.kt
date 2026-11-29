@@ -255,6 +255,115 @@ class WalletEngineTest {
     }
 
     /**
+     * The request has to reach the engine as the user configured it: the daemon
+     * login of a `--rpc-login` monerod, the trust flag of a node the user runs,
+     * and a normal (not light-wallet) scan. All three were hardcoded before.
+     */
+    @Test
+    fun theOpenRequestReachesTheEngineWithoutBeingRewritten() = runTest {
+        val recorder = RecordingBackend(simulated())
+        val engine = engine(this, recorder)
+        engine.open(
+            request().copy(
+                daemonUser = "worker",
+                daemonPassword = "s3cret",
+                trustedDaemon = true,
+                proxy = "127.0.0.1:9050",
+            ),
+        )
+        assertEquals("https://node.moneroworld.com:18089", recorder.lastDaemon)
+        assertEquals("worker", recorder.lastUser)
+        assertEquals("s3cret", recorder.lastPassword)
+        assertEquals(true, recorder.lastUseSsl)
+        assertEquals("127.0.0.1:9050", recorder.lastProxy)
+        assertEquals(
+            "light wallet must be off: a public node cannot serve output lookups",
+            false, recorder.lastLightWallet,
+        )
+        assertEquals(true, recorder.lastTrusted)
+        engine.close()
+    }
+
+    @Test
+    fun aPublicNodeIsNotMarkedTrustedByDefault() = runTest {
+        val recorder = RecordingBackend(simulated())
+        val engine = engine(this, recorder)
+        engine.open(request())
+        assertEquals("", recorder.lastUser)
+        assertEquals("", recorder.lastPassword)
+        assertEquals(false, recorder.lastLightWallet)
+        assertEquals(false, recorder.lastTrusted)
+        engine.close()
+    }
+
+    @Test
+    fun aReconnectCarriesTheNewDaemonLogin() = runTest {
+        val recorder = RecordingBackend(simulated())
+        val engine = engine(this, recorder)
+        engine.open(request())
+        assertTrue(
+            engine.reconnect(
+                "http://192.168.0.24:18081",
+                useSsl = false,
+                proxy = "",
+                daemonUser = "me",
+                daemonPassword = "pw2",
+                trustedDaemon = true,
+            ),
+        )
+        assertEquals("http://192.168.0.24:18081", recorder.lastDaemon)
+        assertEquals("me", recorder.lastUser)
+        assertEquals("pw2", recorder.lastPassword)
+        assertEquals(false, recorder.lastLightWallet)
+        assertEquals(true, recorder.lastTrusted)
+        engine.close()
+    }
+
+    /** The request is logged and inspected; it must not carry the seed or a password. */
+    @Test
+    fun theRequestTextNeverPrintsThePasswordOrTheSeed() {
+        val text = request().copy(
+            daemonUser = "worker",
+            daemonPassword = "s3cret",
+            restore = WalletEngine.Restore("lamb orbit tidal", 3_400_000L),
+        ).toString()
+        assertFalse(text.contains("s3cret"))
+        assertFalse(text.contains("orbit"))
+        assertTrue(text.contains("<redacted>"))
+    }
+
+    /**
+     * The engine counts subaddresses; the app used to scan a fixed 0..20, so the
+     * 21st one could not be found. The index now comes from the count itself.
+     */
+    @Test
+    fun subaddressNumberTwentyFiveIsFound() = runTest {
+        val engine = engine(this)
+        engine.open(request())
+        var last: WalletEngine.NewSubaddress? = null
+        for (index in 1..25) {
+            last = engine.newSubaddress("Label $index")
+            assertNotNull("subaddress $index was not resolved", last)
+            assertEquals(index, last!!.index)
+        }
+        assertNotNull(last!!.address)
+        engine.close()
+    }
+
+    /** Every disposal names the wallet that owns the pending handle. */
+    @Test
+    fun everyDisposalNamesItsWallet() = runTest {
+        val probe = DisposeProbe(simulated())
+        val engine = engine(this, probe)
+        engine.open(request())
+        val ready = engine.prepareSend(address, 1_000_000_000L) as WalletEngine.SendPreparation.Ready
+        assertTrue(engine.commit(ready.prepared) is WalletEngine.SendResult.Sent)
+        engine.close()
+        assertEquals(1, probe.wallets.size)
+        assertTrue("the dispose went out without a wallet handle", probe.wallets.all { it != 0L })
+    }
+
+    /**
      * `startSync` used to call `Wallet_startRefresh` outside the mutex, which is
      * a data race on wallet2 (it is not thread safe) and the one rule the whole
      * engine is built on. It now takes the same lock as every other call, so a
@@ -320,14 +429,53 @@ class WalletEngineTest {
         assertEquals(2, recycling.disposes)
     }
 
+    /** Remembers what the engine was told about the network. */
+    private class RecordingBackend(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
+        var lastDaemon: String? = null
+        var lastUser: String? = null
+        var lastPassword: String? = null
+        var lastUseSsl: Boolean? = null
+        var lastLightWallet: Boolean? = null
+        var lastProxy: String? = null
+        var lastTrusted: Boolean? = null
+
+        override fun initNetwork(
+            wallet: Long, daemonAddress: String, daemonUser: String, daemonPassword: String,
+            useSsl: Boolean, lightWallet: Boolean, proxyAddress: String,
+        ): Boolean {
+            lastDaemon = daemonAddress
+            lastUser = daemonUser
+            lastPassword = daemonPassword
+            lastUseSsl = useSsl
+            lastLightWallet = lightWallet
+            lastProxy = proxyAddress
+            return inner.initNetwork(wallet, daemonAddress, daemonUser, daemonPassword, useSsl, lightWallet, proxyAddress)
+        }
+
+        override fun setTrustedDaemon(wallet: Long, trusted: Boolean) {
+            lastTrusted = trusted
+            inner.setTrustedDaemon(wallet, trusted)
+        }
+    }
+
+    /** Records the wallet handle each disposal was called with. */
+    private class DisposeProbe(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
+        val wallets = mutableListOf<Long>()
+
+        override fun disposeTransaction(wallet: Long, pending: Long) {
+            wallets += wallet
+            inner.disposeTransaction(wallet, pending)
+        }
+    }
+
     /** Counts the disposals so a leak (or a double free) fails a test. */
     private class CountingBackend(private val inner: SimulatedWalletBackend) : WalletBackend by inner {
         var disposes = 0
             private set
 
-        override fun disposeTransaction(pending: Long) {
+        override fun disposeTransaction(wallet: Long, pending: Long) {
             disposes++
-            inner.disposeTransaction(pending)
+            inner.disposeTransaction(wallet, pending)
         }
     }
 
@@ -389,9 +537,9 @@ class WalletEngineTest {
         override fun pendingError(pending: Long): String? = inner.pendingError(real(pending))
         override fun pendingCommit(pending: Long): Boolean = inner.pendingCommit(real(pending))
 
-        override fun disposeTransaction(pending: Long) {
+        override fun disposeTransaction(wallet: Long, pending: Long) {
             disposes++
-            inner.disposeTransaction(real(pending))
+            inner.disposeTransaction(wallet, real(pending))
             alias.remove(pending)
         }
 

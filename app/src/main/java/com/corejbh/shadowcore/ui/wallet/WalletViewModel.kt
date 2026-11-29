@@ -9,6 +9,7 @@ import com.corejbh.shadowcore.wallet.MoneroUri
 import com.corejbh.shadowcore.wallet.RestorePlan
 import com.corejbh.shadowcore.wallet.SeedBackup
 import com.corejbh.shadowcore.wallet.SeedPhrase
+import com.corejbh.shadowcore.wallet.WalletDaemon
 import com.corejbh.shadowcore.wallet.WalletEngine
 import com.corejbh.shadowcore.wallet.WalletRepository
 import com.corejbh.shadowcore.wallet.XmrAmount
@@ -555,9 +556,29 @@ class WalletViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch { graph.settingsRepository.setWalletNodeFollow(true) }
     }
 
-    /** A wallet-only node. The wallet reconnects on the settings change. */
-    fun setWalletNode(host: String, port: Int, tls: Boolean, tor: Boolean) {
+    /** A wallet-only node. The wallet reconnects once the settings have changed. */
+    fun setWalletNode(
+        host: String,
+        port: Int,
+        tls: Boolean,
+        tor: Boolean,
+        rpcUser: String = "",
+        rpcPassword: String? = null,
+        trusted: Boolean = false,
+    ) {
         viewModelScope.launch {
+            // The password goes in first: the settings writes below wake the
+            // repository's collector, and it must find the new login already
+            // stored when it re-points the session.
+            rpcPassword?.let { password ->
+                WalletDaemon.setRpcPassword(
+                    graph.vault,
+                    com.corejbh.shadowcore.model.VaultKey.WALLET_NODE_RPC_PASSWORD,
+                    password,
+                )
+            }
+            graph.settingsRepository.setWalletNodeRpcUser(rpcUser)
+            graph.settingsRepository.setWalletNodeTrusted(trusted)
             graph.settingsRepository.setWalletNode(
                 host = host,
                 port = port,
@@ -565,6 +586,7 @@ class WalletViewModel(private val graph: AppGraph) : ViewModel() {
                 transport = if (tor) com.corejbh.shadowcore.model.TransportKind.TOR else com.corejbh.shadowcore.model.TransportKind.DIRECT,
             )
             graph.settingsRepository.setWalletNodeFollow(false)
+            graph.wallet.relink()
         }
     }
 

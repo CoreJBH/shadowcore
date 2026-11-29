@@ -68,6 +68,21 @@ data class AppSettings(
     val walletNodePort: Int = 18089,
     val walletNodeTls: Boolean = true,
     val walletNodeTransport: TransportKind = TransportKind.DIRECT,
+
+    /**
+     * The NODE daemon's `--rpc-login` user name and whether the user vouches for
+     * that node. The password is a secret and lives in the Keystore vault
+     * (`VaultKey.NODE_RPC_PASSWORD`); the wallet's own node, when it overrides
+     * the NODE tab, keeps its own pair
+     * (`VaultKey.WALLET_NODE_RPC_PASSWORD`).
+     *
+     * Trust starts **false**: the default node is a public one, and a trusted
+     * daemon gets the wallet's output lookups and its key-image state.
+     */
+    val nodeRpcUser: String = "",
+    val nodeTrusted: Boolean = false,
+    val walletNodeRpcUser: String = "",
+    val walletNodeTrusted: Boolean = false,
 ) {
     /** stratum+tcp or stratum+ssl, exactly what nativeStart() receives. */
     val poolUrl: String
@@ -184,6 +199,16 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
         it[Keys.WALLET_NODE_TRANSPORT] = transport.name
     }
 
+    /** The daemon's `--rpc-login` user name; the password goes to the vault. */
+    suspend fun setNodeRpcUser(user: String) = update { it[Keys.NODE_RPC_USER] = user.trim() }
+
+    /** True only for a node the user runs: a public node must stay untrusted. */
+    suspend fun setNodeTrusted(trusted: Boolean) = update { it[Keys.NODE_TRUSTED] = trusted }
+
+    suspend fun setWalletNodeRpcUser(user: String) = update { it[Keys.WALLET_NODE_RPC_USER] = user.trim() }
+
+    suspend fun setWalletNodeTrusted(trusted: Boolean) = update { it[Keys.WALLET_NODE_TRUSTED] = trusted }
+
     suspend fun setThreads(threads: Int) = update { it[Keys.THREADS] = threads.coerceIn(1, 32) }
 
     suspend fun setMode(mode: RandomXMode) = update { it[Keys.MODE] = mode.name }
@@ -250,6 +275,10 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
             walletNodeTransport = runCatching {
                 TransportKind.valueOf(text(Keys.WALLET_NODE_TRANSPORT, TransportKind.DIRECT.name))
             }.getOrDefault(TransportKind.DIRECT),
+            nodeRpcUser = prefs[Keys.NODE_RPC_USER].orEmpty().trim(),
+            nodeTrusted = bool(Keys.NODE_TRUSTED, false),
+            walletNodeRpcUser = prefs[Keys.WALLET_NODE_RPC_USER].orEmpty().trim(),
+            walletNodeTrusted = bool(Keys.WALLET_NODE_TRUSTED, false),
         )
     }
 
@@ -283,5 +312,9 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
         val WALLET_NODE_PORT = intPreferencesKey("wallet.nodePort")
         val WALLET_NODE_TLS = booleanPreferencesKey("wallet.nodeTls")
         val WALLET_NODE_TRANSPORT = stringPreferencesKey("wallet.nodeTransport")
+        val NODE_RPC_USER = stringPreferencesKey("node.rpcUser")
+        val NODE_TRUSTED = booleanPreferencesKey("node.trusted")
+        val WALLET_NODE_RPC_USER = stringPreferencesKey("wallet.nodeRpcUser")
+        val WALLET_NODE_TRUSTED = booleanPreferencesKey("wallet.nodeTrusted")
     }
 }

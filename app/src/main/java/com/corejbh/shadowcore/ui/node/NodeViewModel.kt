@@ -37,6 +37,8 @@ data class NodeUiState(
     val lookupKind: LookupKind = LookupKind.BLOCK,
     val lookupBusy: Boolean = false,
     val lookupResult: RpcLookupResult? = null,
+    /** True when an RPC password for this daemon is in the vault (never the value). */
+    val rpcPasswordSet: Boolean = false,
 ) {
     val presets: List<NodePreset>
         get() = listOf(
@@ -92,6 +94,13 @@ class NodeViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch {
             graph.settings.collect { settings ->
                 _state.update { it.copy(settings = settings) }
+                // The NODE tab's login is always the NODE daemon's own entry,
+                // even while the wallet points somewhere else.
+                val stored = com.corejbh.shadowcore.wallet.WalletDaemon.hasRpcPassword(
+                    graph.vault,
+                    com.corejbh.shadowcore.model.VaultKey.NODE_RPC_PASSWORD,
+                )
+                _state.update { it.copy(rpcPasswordSet = stored) }
             }
         }
         viewModelScope.launch {
@@ -140,6 +149,45 @@ class NodeViewModel(private val graph: AppGraph) : ViewModel() {
             graph.settingsRepository.setTransport(transport)
             test()
         }
+    }
+
+    /**
+     * The daemon's `--rpc-login`. An empty password clears the stored one; a
+     * blank user with a password set is fine (the login is the pair, and some
+     * nodes ask for a user name of "" with a password).
+     */
+    fun setRpcLogin(user: String, password: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.setNodeRpcUser(user)
+            com.corejbh.shadowcore.wallet.WalletDaemon.setRpcPassword(
+                graph.vault,
+                com.corejbh.shadowcore.model.VaultKey.NODE_RPC_PASSWORD,
+                password,
+            )
+            _state.update { it.copy(rpcPasswordSet = password.isNotBlank()) }
+            // A vault write is invisible to the settings flow, so the open
+            // session is re-pointed here.
+            graph.wallet.relink()
+            test()
+        }
+    }
+
+    fun clearRpcPassword() {
+        viewModelScope.launch {
+            com.corejbh.shadowcore.wallet.WalletDaemon.setRpcPassword(
+                graph.vault,
+                com.corejbh.shadowcore.model.VaultKey.NODE_RPC_PASSWORD,
+                "",
+            )
+            _state.update { it.copy(rpcPasswordSet = false) }
+            graph.wallet.relink()
+            test()
+        }
+    }
+
+    /** Trusted means "a node I run": only then is the daemon told it is trusted. */
+    fun setTrusted(trusted: Boolean) {
+        viewModelScope.launch { graph.settingsRepository.setNodeTrusted(trusted) }
     }
 
     fun checkTor() {

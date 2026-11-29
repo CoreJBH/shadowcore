@@ -16,7 +16,7 @@ Both files live in `jniLibs/arm64-v8a/` under exactly those names. The shim's
 `DT_NEEDED` is `libmonero_wallet2_api_c.so`, and Android resolves `DT_NEEDED` by
 SONAME, so a renamed engine file loads and then fails to satisfy the shim.
 
-## 2. The 37 calls
+## 2. The 38 calls
 
 Handles: `manager`, `wallet` and `pending` are native pointers carried in a
 `Long`. `0` is never valid. Success/failure is read from the return value
@@ -46,14 +46,29 @@ Handles: `manager`, `wallet` and `pending` are native pointers carried in a
 
 | JNI | C API | Note |
 |---|---|---|
-| `nativeInitNetwork(wallet, daemonAddress, daemonUser, daemonPassword, useSsl, lightWallet, proxyAddress): Boolean` | `Wallet_init` | daemon + TLS + light mode + SOCKS5 in one call |
+| `nativeInitNetwork(wallet, daemonAddress, daemonUser, daemonPassword, useSsl, lightWallet, proxyAddress): Boolean` | `Wallet_init` | daemon + RPC login + TLS + light mode + SOCKS5 in one call |
 | `nativeSetProxy(wallet, proxyAddress): Boolean` | `Wallet_setProxy` | toggling Orbot mid-session |
-| `nativeSetTrustedDaemon(wallet, trusted)` | `Wallet_setTrustedDaemon` | true for the daemon the app configured |
+| `nativeSetTrustedDaemon(wallet, trusted)` | `Wallet_setTrustedDaemon` | `true` only when the user marked the node as their own |
 | `nativeSetupBackgroundSync(wallet, syncType, password, cachePassword?): Boolean` | `Wallet_setupBackgroundSync` | `syncType` 0 = off (the app always uses 0: a background sync would keep a second copy of the wallet password) |
 
 `daemonAddress` example: `https://node.example:443`, `http://127.0.0.1:18081`.
 `proxyAddress` example: Orbot SOCKS5 `127.0.0.1:9050`; an empty string is a direct
 connection.
+
+`daemonUser`/`daemonPassword` are the daemon's `--rpc-login` pair, taken from the
+NODE tab (user name from the settings file, password from the Keystore vault); empty
+strings mean "no login". They are passed straight to the engine: never logged, never
+part of an error message, and redacted in `OpenRequest.toString()`.
+
+`lightWallet` is always **false**: the wallet scans blocks from its restore height
+like a normal remote monerod client. Light-wallet mode asks the daemon to look up the
+wallet's own outputs key by key, which only a trusted node serves and which reveals
+the wallet's output set to that node — not something to do against the public node the
+NODE tab ships with.
+
+`trusted` follows the user's own switch (default **off**). Telling the wallet that a
+public node is trusted is what the earlier build did unconditionally; the flag now
+comes from the endpoint, and the WALLET → LINKS override keeps its own.
 
 ### 2.4 Sync and snapshot
 
@@ -82,6 +97,11 @@ snapshot fields once a second and keeps no callback into the JVM.
 | `nativeUnlockedBalance(wallet, accountIndex): Long` | `Wallet_unlockedBalance` |
 | `nativeAddSubaddress(wallet, accountIndex, label)` | `Wallet_addSubaddress` |
 | `nativeSubaddressLabel(wallet, accountIndex, addressIndex): String?` | `Wallet_getSubaddressLabel` |
+| `nativeNumSubaddresses(wallet, accountIndex): Long` | `Wallet_numSubaddresses` (the primary one is included) |
+
+The newest subaddress is `numSubaddresses - 1`; Kotlin reads that count instead of
+scanning a fixed range, so a wallet with more subaddresses than any compiled-in limit
+still resolves the one it just created.
 
 All amounts are atomic XMR (1e-12). Kotlin converts with `BigDecimal`; no
 `Double` ever touches an amount that can be signed.
@@ -97,7 +117,7 @@ All amounts are atomic XMR (1e-12). Kotlin converts with `BigDecimal`; no
 | `nativePendingTxid(pending): String?` | `PendingTransaction_txid` | after commit |
 | `nativePendingError(pending): String?` | `PendingTransaction_errorString` | |
 | `nativePendingCommit(pending): Boolean` | `PendingTransaction_commit("", false)` | empty file name = broadcast now |
-| `nativeDisposeTransaction(pending)` | `MONERO_free` | see the limit in section 4 |
+| `nativeDisposeTransaction(wallet, pending)` | `MONERO_Wallet_disposeTransaction` | runs the C++ destructor; see section 4 |
 
 `priority`: 0 default, 1 low, 2 medium, 3 high.
 
@@ -111,6 +131,9 @@ All amounts are atomic XMR (1e-12). Kotlin converts with `BigDecimal`; no
 - A `char*` returned by the C API comes from `strdup`, so `MONERO_free` (which is
   `free`) is the matching release; the shim copies each one into a Java string
   immediately and Kotlin owns nothing native.
+- A `PendingTransaction*`, by contrast, is **not** freed with `MONERO_free`: it is a
+  C++ object created with `new`, and the only correct release is
+  `wallet->disposeTransaction(pending)` (`nativeDisposeTransaction(wallet, pending)`).
 - A `PendingTransaction*` is not a GC object. Every path that creates one
   disposes it exactly once (quote failure, commit success, commit failure,
   expiry, discard, wallet close), and the quote identity the UI holds is the
@@ -133,13 +156,29 @@ Limits of this engine build, all visible in the app:
   approves so the committed transaction pays the fee that was shown.
 - **No `Wallet_getTransfers` export.** The ACTIVITY list is the local journal of
   payments this device signed; incoming transfers are not listed.
-- **No dispose export for `PendingTransaction`.** The object is allocated with
-  `new` inside wallet2 and there is no C function that destroys it, so the shim
-  releases it with `MONERO_free`. Under libc++ `operator new` is malloc-backed,
-  so this is memory-safe, but the C++ destructor never runs and the pending's own
-  buffers (txid/hex vectors) leak a few hundred bytes per quote. The alternative
-  would be a C++ translation unit and a libc++ runtime dependency in the shim,
-  which the payload deliberately avoids.
+- **No dispose export for `PendingTransaction` in the engine — supplied by the shim.**
+  `monero_c` 0.18.4.6 exports nothing that destroys a `PendingTransaction` (its
+  export list has `createTransaction` and the read-only accessors only), and the
+  shipped `libmonero_wallet2_api_c.so` is the prebuilt release artifact, so the
+  engine cannot be rebuilt here. The shim therefore implements the missing wrapper
+  itself, in `monero-api/monero_wallet2_api_c_dispose.cpp`:
+  `MONERO_Wallet_disposeTransaction(wallet, pending)` casts to `Monero::Wallet*` and
+  makes the virtual call the engine refuses to wrap, which runs
+  `WalletImpl::disposeTransaction` (upstream: `delete t`) — the destructor runs and
+  the transaction's own buffers are released. It is one C++ translation unit linked
+  against the **static** libc++ (`-static-libstdc++`), so the payload still has no
+  `libc++_shared.so` dependency, and the object is freed by the allocator that made
+  it, inside the engine.
+
+  A virtual call is only correct if the class layout matches the engine's, so the
+  header is pinned (`monero-api/wallet2_api.h`, Monero `dbcc7d212` + the
+  monero_c v0.18.4.6-RC2 patches; `monero-api/VENDORED.md`) and
+  `tools/verify-tx-dispose.py` reads the slot the compiled shim actually loads
+  (`0x288`) and checks it against the engine's own wrappers: `submitTransaction`
+  `0x270`, `submitTransactionUR` `0x278`, `submitTransactionHex` `0x280`,
+  `hasUnknownKeyImages` `0x298`, `exportKeyImages` `0x2a0`. The same script fails if
+  the header hash changes, if the engine ever starts exporting the function (the
+  local wrapper can then go), or if the dispose path reaches `MONERO_free`.
 - **C++ exceptions abort.** monero_c wraps each export in
   `DEBUG_START()`/`DEBUG_END()`, and `DEBUG_END()` calls `std::abort()` on an
   exception. wallet2 reports bad input through status/error strings instead,

@@ -286,6 +286,15 @@ enum class VaultKey {
 
     /** Phase 2: the local transaction journal as JSON (sends this device signed). */
     WALLET_JOURNAL,
+
+    /**
+     * The daemon's `--rpc-login` password. A secret, so it lives here and not in
+     * the settings file: only the user name is a setting.
+     */
+    NODE_RPC_PASSWORD,
+
+    /** The same, for the wallet's own node when it overrides the NODE tab. */
+    WALLET_NODE_RPC_PASSWORD,
 }
 
 /**

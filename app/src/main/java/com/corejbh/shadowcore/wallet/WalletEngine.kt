@@ -139,10 +139,27 @@ class WalletEngine(
         val useSsl: Boolean,
         val network: Network = Network.MAINNET,
         val proxy: String = "",
+        /** The daemon's `--rpc-login` pair; empty strings mean "no login". */
+        val daemonUser: String = "",
+        val daemonPassword: String = "",
+        /** True only for a node the user runs and vouches for. */
+        val trustedDaemon: Boolean = false,
         val restore: Restore? = null,
         val generate: Boolean = false,
         val refreshFromHeight: Long? = null,
-    )
+    ) {
+        /**
+         * The generated `toString` would print the seed and the daemon password
+         * into any log or crash report that touches the request, so both are
+         * redacted by hand.
+         */
+        override fun toString(): String =
+            "OpenRequest(name=$name, daemon=$daemon, useSsl=$useSsl, network=$network, " +
+                "proxy=$proxy, daemonUser=${if (daemonUser.isEmpty()) "<none>" else "<set>"}, " +
+                "daemonPassword=${if (daemonPassword.isEmpty()) "<none>" else "<redacted>"}, " +
+                "trustedDaemon=$trustedDaemon, restore=${if (restore == null) "null" else "<restore>"}, " +
+                "generate=$generate, refreshFromHeight=$refreshFromHeight)"
+    }
 
     sealed interface OpenResult {
         data class Opened(val generation: Int, val address: String?) : OpenResult
@@ -173,7 +190,7 @@ class WalletEngine(
     }
 
     /** A live quote: the value the UI holds, plus the native handle behind it. */
-    private data class LiveQuote(val send: PreparedSend, val handle: Long)
+    private data class LiveQuote(val send: PreparedSend, val handle: Long, val wallet: Long)
 
     sealed interface SendPreparation {
         data class Ready(val prepared: PreparedSend) : SendPreparation
@@ -267,11 +284,18 @@ class WalletEngine(
         }
         wallet = handle
         generation += 1
+        // Full scan of the blocks from the restore height. Light-wallet mode
+        // (initNetwork's `lightWallet`) is not this: it asks the daemon to look
+        // up the wallet's own outputs, which only a trusted node serves and
+        // which hands that node the wallet's whole output set. The NODE tab's
+        // daemon is usually a public one, so the wallet scans like any remote
+        // monerod client.
         backend.initNetwork(
-            handle, request.daemon, "", "", request.useSsl,
-            lightWallet = true, proxyAddress = request.proxy,
+            handle, request.daemon, request.daemonUser, request.daemonPassword, request.useSsl,
+            lightWallet = false, proxyAddress = request.proxy,
         )
-        backend.setTrustedDaemon(handle, true)
+        // Trusted only when the user says so: a public node is not.
+        backend.setTrustedDaemon(handle, request.trustedDaemon)
         // The app drives refresh itself; a cached background sync would keep a
         // second wallet copy and a second password on disk.
         backend.setupBackgroundSync(handle, 0, "", null)
@@ -286,7 +310,7 @@ class WalletEngine(
 
     private fun closeLocked(store: Boolean) {
         stopLoops()
-        prepared.values.forEach { backend.disposeTransaction(it.handle) }
+        prepared.values.forEach { backend.disposeTransaction(it.wallet, it.handle) }
         prepared.clear()
         if (wallet != 0L) {
             backend.closeWallet(manager, wallet, store)
@@ -323,13 +347,23 @@ class WalletEngine(
      * Tor toggle flips, the wallet session re-inits against the new endpoint
      * without closing the wallet file or losing the scan.
      */
-    suspend fun reconnect(daemon: String, useSsl: Boolean, proxy: String): Boolean =
+    suspend fun reconnect(
+        daemon: String,
+        useSsl: Boolean,
+        proxy: String,
+        daemonUser: String = "",
+        daemonPassword: String = "",
+        trustedDaemon: Boolean = false,
+    ): Boolean =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val handle = wallet
                 if (handle == 0L) return@withLock false
-                val ok = backend.initNetwork(handle, daemon, "", "", useSsl, lightWallet = true, proxyAddress = proxy)
-                backend.setTrustedDaemon(handle, true)
+                val ok = backend.initNetwork(
+                    handle, daemon, daemonUser, daemonPassword, useSsl,
+                    lightWallet = false, proxyAddress = proxy,
+                )
+                backend.setTrustedDaemon(handle, trustedDaemon)
                 backend.startRefresh(handle)
                 ok
             }
@@ -399,13 +433,29 @@ class WalletEngine(
         lock.withLock { wallet.takeIf { it != 0L }?.let { backend.seed(it, "") } }
     }
 
+    /**
+     * Adds a subaddress and returns it.
+     *
+     * The engine appends, so the new entry is the last one: the index comes from
+     * `Wallet_numSubaddresses`, not from a scan over a compiled-in range, and an
+     * account with more subaddresses than the app has ever made still resolves
+     * the one it just created. The label check is what proves which entry is new
+     * (and that the count actually grew).
+     */
     suspend fun newSubaddress(label: String, account: Int = 0): NewSubaddress? = withContext(Dispatchers.IO) {
         lock.withLock {
             val handle = wallet
             if (handle == 0L) return@withLock null
+            val before = backend.numSubaddresses(handle, account)
             backend.addSubaddress(handle, account, label)
-            val index = (0..MAX_SUBADDRESS_SCAN).firstOrNull { i ->
-                backend.subaddressLabel(handle, account, i) == label
+            val count = backend.numSubaddresses(handle, account)
+            if (count <= before || count < 2L) return@withLock null
+            val last = (count - 1).toInt()
+            val index = when {
+                backend.subaddressLabel(handle, account, last) == label -> last
+                else -> (1 until last).firstOrNull { i ->
+                    backend.subaddressLabel(handle, account, i) == label
+                }
             } ?: return@withLock null
             NewSubaddress(index, backend.address(handle, account, index))
         }
@@ -464,13 +514,13 @@ class WalletEngine(
         val status = Status.of(backend.pendingStatus(pending))
         if (status != Status.OK) {
             val message = backend.pendingError(pending)
-            backend.disposeTransaction(pending)
+            backend.disposeTransaction(handle, pending)
             return SendPreparation.Failed(Failure.TRANSACTION_FAILED, message)
         }
         val fee = backend.pendingFee(pending)
         if (fee <= 0L) {
             val message = backend.pendingError(pending)
-            backend.disposeTransaction(pending)
+            backend.disposeTransaction(handle, pending)
             return SendPreparation.Failed(Failure.TRANSACTION_FAILED, message ?: "The engine quoted no fee.")
         }
         val send = PreparedSend(
@@ -482,7 +532,7 @@ class WalletEngine(
             generation = generation,
             expiresAtEpochMs = clock() + QUOTE_TTL_MS,
         )
-        prepared[send.id] = LiveQuote(send, pending)
+        prepared[send.id] = LiveQuote(send, pending, handle)
         return SendPreparation.Ready(send)
     }
 
@@ -493,7 +543,7 @@ class WalletEngine(
 
     private fun commitLocked(send: PreparedSend): SendResult {
         if (send.generation != generation || wallet == 0L) {
-            prepared.remove(send.id)?.let { backend.disposeTransaction(it.handle) }
+            prepared.remove(send.id)?.let { backend.disposeTransaction(it.wallet, it.handle) }
             return SendResult.Failed(Failure.WALLET_CLOSED, "The wallet closed before the payment was confirmed.")
         }
         val live = prepared.remove(send.id)
@@ -523,14 +573,14 @@ class WalletEngine(
                 }
             }
         } finally {
-            backend.disposeTransaction(handle)
+            backend.disposeTransaction(live.wallet, handle)
         }
     }
 
     /** Releases a quote the user backed out of. */
     suspend fun discard(send: PreparedSend) = withContext(Dispatchers.IO) {
         lock.withLock {
-            prepared.remove(send.id)?.let { backend.disposeTransaction(it.handle) }
+            prepared.remove(send.id)?.let { backend.disposeTransaction(it.wallet, it.handle) }
         }
         Unit
     }
@@ -547,7 +597,7 @@ class WalletEngine(
                     if (Status.of(backend.pendingStatus(pending)) != Status.OK) null
                     else backend.pendingFee(pending).takeIf { it > 0L }
                 } finally {
-                    backend.disposeTransaction(pending)
+                    backend.disposeTransaction(handle, pending)
                 }
             }
         }
@@ -557,7 +607,6 @@ class WalletEngine(
         const val CHECKPOINT_INTERVAL_MS = 45_000L
         const val QUOTE_TTL_MS = 10 * 60_000L
         const val MAX_PREPARED = 2
-        const val MAX_SUBADDRESS_SCAN = 20
         val WALLET_FILE_SUFFIXES = listOf(".keys", ".cache", ".address.txt", ".keys.bak")
     }
 }

@@ -15,6 +15,11 @@
  *
  * Strings returned by the C API are allocated with new char[]; they are freed with
  * MONERO_free(). Every helper below does that before returning to Kotlin.
+ *
+ * A PendingTransaction is the exception: it is a C++ object, so it is released by
+ * MONERO_Wallet_disposeTransaction (wallet + pending) and never with MONERO_free.
+ * That one function is not exported by the prebuilt engine; the shim supplies it
+ * from monero_wallet2_api_c_dispose.cpp, which is compiled with this file.
  */
 
 #include <jni.h>
@@ -397,6 +402,20 @@ Java_com_corejbh_shadowcore_wallet_NativeWallet_nativeSubaddressLabel(JNIEnv *en
                                                             (uint32_t)addressIndex));
 }
 
+/*
+ * How many subaddresses the account has, the primary one included. Kotlin reads
+ * this after addSubaddress instead of scanning a fixed range, so an account with
+ * more subaddresses than any compiled-in limit still resolves its newest entry.
+ */
+JNIEXPORT jlong JNICALL
+Java_com_corejbh_shadowcore_wallet_NativeWallet_nativeNumSubaddresses(JNIEnv *env, jobject thiz,
+        jlong wallet, jint accountIndex)
+{
+    (void)env; (void)thiz;
+    if (!wallet) return 0;
+    return (jlong)MONERO_Wallet_numSubaddresses((void *)(intptr_t)wallet, (uint32_t)accountIndex);
+}
+
 /* ---------------------------------------------------------------- transfer */
 
 /*
@@ -477,10 +496,18 @@ Java_com_corejbh_shadowcore_wallet_NativeWallet_nativePendingCommit(JNIEnv *env,
     return MONERO_PendingTransaction_commit((void *)(intptr_t)pending, "", false) ? JNI_TRUE : JNI_FALSE;
 }
 
+/*
+ * Destroys a PendingTransaction. MONERO_free() is NOT the release for it: the
+ * object is allocated with `new` inside wallet2 and its destructor has to run,
+ * so this calls MONERO_Wallet_disposeTransaction (wallet + pending), which the
+ * shim itself provides because monero_c 0.18.4.6 has no such export - see
+ * monero_wallet2_api_c_dispose.cpp.
+ */
 JNIEXPORT void JNICALL
 Java_com_corejbh_shadowcore_wallet_NativeWallet_nativeDisposeTransaction(JNIEnv *env, jobject thiz,
-        jlong pending)
+        jlong wallet, jlong pending)
 {
     (void)env; (void)thiz;
-    if (pending) MONERO_free((void *)(intptr_t)pending);
+    if (!wallet || !pending) return;
+    MONERO_Wallet_disposeTransaction((void *)(intptr_t)wallet, (void *)(intptr_t)pending);
 }
