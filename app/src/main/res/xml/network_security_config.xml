@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android's network security config matches host names, not CIDR ranges, so
+    private LAN ranges cannot be opened here. The app therefore allows cleartext
+    only for a local monerod, the loopback proxy, and .onion addresses; a LAN
+    node is reached over TLS (18089). CleartextPolicy in the app enforces the
+    same allowlist a second time, so no request can reach a plaintext host by
+    another path.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="true">.onion</domain>
+    </domain-config>
+</network-security-config>

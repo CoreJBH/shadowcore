@@ -1,0 +1,1 @@
+First M0 skeleton: MINE, PULSE, NODE and SETTINGS with the :miner process, a simulated engine adapter and the encrypted vault.

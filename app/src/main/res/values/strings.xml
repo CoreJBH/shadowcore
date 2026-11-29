@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ShadowCore</string>
+    <string name="notification_channel_mining">Mining session</string>
+    <string name="notification_channel_mining_description">Shows the running mining session and its stop action.</string>
+    <string name="notification_stop">Stop</string>
+    <string name="notification_paused_thermal">Paused · thermal gate</string>
+    <string name="notification_paused_battery">Paused · battery gate</string>
+    <string name="notification_paused_charger">Paused · charger unplugged</string>
+    <string name="notification_paused_power_save">Paused · power save mode</string>
+</resources>

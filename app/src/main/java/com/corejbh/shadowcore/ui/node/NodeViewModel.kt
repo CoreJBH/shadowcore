@@ -1,0 +1,229 @@
+package com.corejbh.shadowcore.ui.node
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.corejbh.shadowcore.core.AppGraph
+import com.corejbh.shadowcore.data.rpc.MoneroDaemon
+import com.corejbh.shadowcore.model.RpcRoute
+import com.corejbh.shadowcore.data.settings.AppSettings
+import com.corejbh.shadowcore.model.ChainSnapshot
+import com.corejbh.shadowcore.model.LookupKind
+import com.corejbh.shadowcore.model.NodeKind
+import com.corejbh.shadowcore.model.NodePreset
+import com.corejbh.shadowcore.model.RpcLookupResult
+import com.corejbh.shadowcore.model.TransportKind
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class NodeUiState(
+    val settings: AppSettings = AppSettings(),
+    val chain: ChainSnapshot = ChainSnapshot(),
+    val connected: Boolean = false,
+    val version: String = "",
+    val rttMs: Long? = null,
+    val rttHistory: List<Double> = emptyList(),
+    val requests: Long = 0,
+    val sessionStart: Long = 0,
+    val error: String? = null,
+    val route: RpcRoute = RpcRoute.NODE,
+    val torAvailable: Boolean? = null,
+    val lookupQuery: String = "",
+    val lookupKind: LookupKind = LookupKind.BLOCK,
+    val lookupBusy: Boolean = false,
+    val lookupResult: RpcLookupResult? = null,
+) {
+    val presets: List<NodePreset>
+        get() = listOf(
+            NodePreset(
+                id = AppSettings.PRESET_MONEROWORLD,
+                label = "MoneroWorld",
+                host = "node.moneroworld.com",
+                port = 18089,
+                kind = NodeKind.MONEROWORLD,
+                tls = true,
+                note = "community",
+            ),
+            NodePreset(
+                id = AppSettings.PRESET_LAN,
+                label = "LAN node",
+                host = settings.nodeHost.takeIf { settings.nodePresetId == AppSettings.PRESET_LAN }
+                    ?: "192.168.0.24",
+                port = 18089,
+                kind = NodeKind.LAN,
+                tls = true,
+                note = "TLS",
+            ),
+            NodePreset(
+                id = AppSettings.PRESET_ONION,
+                label = "Tor \u00B7 .onion",
+                host = settings.nodeHost.takeIf { settings.nodeHost.endsWith(".onion") }
+                    ?: "your .onion node",
+                port = 18089,
+                kind = NodeKind.ONION,
+                tls = false,
+                note = "Orbot :9050",
+            ),
+        )
+
+    val selectedId: String get() = settings.nodePresetId
+
+    val hostLabel: String get() = "${settings.nodeHost}:${settings.nodePort}"
+
+    val sessionLabel: String
+        get() = if (sessionStart <= 0) "\u2014" else com.corejbh.shadowcore.model.DurationText.compact(
+            (System.currentTimeMillis() - sessionStart) / 1000,
+        )
+}
+
+class NodeViewModel(private val graph: AppGraph) : ViewModel() {
+
+    private val _state = MutableStateFlow(NodeUiState())
+    val state: StateFlow<NodeUiState> = _state.asStateFlow()
+
+    private var pollJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            graph.settings.collect { settings ->
+                _state.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            graph.chain.route.collect { route -> _state.update { it.copy(route = route) } }
+        }
+        viewModelScope.launch {
+            graph.chain.chain.collect { chain -> _state.update { it.copy(chain = chain) } }
+        }
+    }
+
+    fun setActive(active: Boolean) {
+        if (active) {
+            pollJob?.cancel()
+            pollJob = viewModelScope.launch {
+                while (isActive) {
+                    test()
+                    delay(10_000)
+                }
+            }
+        } else {
+            pollJob?.cancel()
+        }
+    }
+
+    fun selectPreset(preset: NodePreset) {
+        viewModelScope.launch {
+            graph.settingsRepository.setNode(preset)
+            if (preset.kind == NodeKind.ONION) {
+                graph.settingsRepository.setTransport(TransportKind.TOR)
+            }
+            test()
+        }
+    }
+
+    fun setCustom(host: String, port: Int, tls: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setNodeHost(host)
+            graph.settingsRepository.setNodePort(port)
+            graph.settingsRepository.setNodeTls(tls)
+            test()
+        }
+    }
+
+    fun setTransport(transport: TransportKind) {
+        viewModelScope.launch {
+            graph.settingsRepository.setTransport(transport)
+            test()
+        }
+    }
+
+    fun checkTor() {
+        viewModelScope.launch {
+            _state.update { it.copy(torAvailable = graph.nodeReachable()) }
+        }
+    }
+
+    /** Pings the configured node itself; the fallback route is a PULSE concern. */
+    fun test() {
+        viewModelScope.launch {
+            val settings = graph.settings.value
+            val info = daemonInstance.getInfo(settings)
+            val value = info.value
+            _state.update { current ->
+                current.copy(
+                    connected = info.ok,
+                    version = value?.version?.ifBlank { "\u2014" } ?: "\u2014",
+                    rttMs = info.rttMs.takeIf { it > 0 && info.ok },
+                    rttHistory = if (info.ok && info.rttMs > 0) {
+                        (current.rttHistory + info.rttMs.toDouble()).takeLast(60)
+                    } else {
+                        current.rttHistory
+                    },
+                    requests = current.requests + 1,
+                    sessionStart = current.sessionStart.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                    error = if (info.ok) null else (info.error?.message ?: "Node did not answer"),
+                )
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastChainRefresh > 30_000L) {
+                lastChainRefresh = now
+                graph.chain.refresh(forceBlock = false)
+            }
+        }
+    }
+
+    fun setLookupQuery(query: String) = _state.update { it.copy(lookupQuery = query) }
+
+    fun setLookupKind(kind: LookupKind) = _state.update { it.copy(lookupKind = kind) }
+
+    fun lookup() {
+        val query = _state.value.lookupQuery.trim()
+        if (query.isBlank()) return
+        val kind = _state.value.lookupKind
+        viewModelScope.launch {
+            _state.update { it.copy(lookupBusy = true) }
+            val daemon = daemon()
+            val settings = graph.settings.value
+            val result = daemon.lookup(settings, query, kind == LookupKind.TX)
+            val block = result.value
+            _state.update {
+                it.copy(
+                    lookupBusy = false,
+                    lookupResult = if (block != null) {
+                        RpcLookupResult(
+                            query = query,
+                            kind = kind,
+                            height = block.height,
+                            hash = block.hash,
+                            weightBytes = block.weightBytes,
+                            txCount = block.txCount,
+                            feeAtomic = block.rewardAtomic,
+                            verified = true,
+                        )
+                    } else {
+                        RpcLookupResult(
+                            query = query,
+                            kind = kind,
+                            error = result.error?.message ?: "not found",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    private fun daemon(): MoneroDaemon {
+        // The graph owns one daemon; a second instance is cheap and keeps the
+        // graph's construction order explicit. Both share the transport.
+        return daemonInstance
+    }
+
+    private val daemonInstance: MoneroDaemon by lazy { graph.daemonForUi() }
+
+    private var lastChainRefresh = 0L
+}
