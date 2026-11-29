@@ -1,1 +1,1 @@
-First M0 skeleton: MINE, PULSE, NODE and SETTINGS with the :miner process, a simulated engine adapter and the encrypted vault.
+First release. MINE runs the XMRig 6.27.0 RandomX engine in its own process with honest power gates; PULSE reads the chain from your monerod; WALLET keeps a 25-word seed, labelled subaddresses and a fee quoted before you send; NODE drives a remote monerod over TLS or Tor. NODE feeds WALLET, WALLET feeds MINE.

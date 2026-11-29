@@ -4,11 +4,43 @@
 
 ShadowCore is the black twin of [PocketCore](https://github.com/CoreJBH/pocketcore): where
 PocketCore verifies Bitcoin, ShadowCore mines, watches and steers Monero — a light RandomX
-session, the chain's live pulse, and a remote `monerod` console in one dense, dark screen.
+session, the chain's live pulse, a local wallet, and a remote `monerod` console in one dense,
+dark screen.
 
 <p align="center">
-  <img src="fastlane/metadata/android/en-US/images/icon.png" width="140" alt="ShadowCore icon">
+  <img src="fastlane/metadata/android/en-US/images/icon.png" width="140" alt="ShadowCore icon: a black tesseract with a glowing Monero orange core">
 </p>
+
+<p align="center">
+  <img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff6600?style=flat-square">
+  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square">
+  <img alt="ABI arm64-v8a" src="https://img.shields.io/badge/ABI-arm64--v8a-38bdf8?style=flat-square">
+  <img alt="RandomX, XMRig 6.27.0" src="https://img.shields.io/badge/RandomX-XMRig%206.27.0-fb8c00?style=flat-square">
+  <img alt="Wallet engine monero_c 0.18.4.6" src="https://img.shields.io/badge/wallet-monero__c%200.18.4.6-7c8cf8?style=flat-square">
+  <img alt="No Google Play Services" src="https://img.shields.io/badge/Play%20Services-none-07090d?style=flat-square">
+  <img alt="GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-ff6600?style=flat-square">
+</p>
+
+## Download
+
+`v1.0.0` carries `shadowcore-v1.0.0-arm64-release.apk` — 34,489,547 bytes (32.9 MB),
+SHA-256 `7f906a8bf99fc68e23c3da81480f6c283905aa75fc5bda79a2df68a2cd727a82`. Take it from
+[Releases](../../releases/latest) and check it before installing:
+
+```sh
+sha256sum shadowcore-v1.0.0-arm64-release.apk
+# 7f906a8bf99fc68e23c3da81480f6c283905aa75fc5bda79a2df68a2cd727a82
+
+apksigner verify --print-certs shadowcore-v1.0.0-arm64-release.apk
+# Signer #1 certificate SHA-256 digest: 0bcfdef6741d10c6eedf17240f78f8bfad44c0351bd7f96db3196df223cfcaa2
+# CN=CoreJBH, OU=ShadowCore, RSA 4096
+```
+
+The APK is signed with the release key, never the debug key. `versionCode` is 1 and
+`versionName` is `1.0.0`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only. ShadowCore is not
+on Google Play — on-device mining is not a Play policy fit — so the release lives on GitHub
+and in [Obtainium](https://github.com/ImranR98/Obtainium), which can follow this repository
+and install each new release.
 
 ## What is in the app
 
@@ -29,19 +61,25 @@ NODE` put a link back; a typed address or a wallet-only node overrides it. See
 All text is English, all money is USD. There is no Korean string and no KRW anywhere:
 `tools/verify-english.py` fails the build if one appears.
 
-## Status — M0
+## Status — v1.0.0
 
-The app skeleton, the five screens, the `:miner` process, the power gates, the RPC layer,
-the network transport, the encrypted vault and the wallet engine (JNI contract, 38 calls,
-SIM fallback, vault-backed metadata and send journal) are implemented and tested.
+The first published build carries the five screens, the `:miner` process, the power gates,
+the RPC layer, the network transport, the encrypted vault, the XMRig engine and the wallet
+engine (JNI contract, 38 calls, SIM fallback, vault-backed metadata and send journal) —
+277 unit tests, lint and the packaging checks pass on the release commit.
 
-**The mining engine is in this repository from M0.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
+**The mining engine is in the APK from the first build.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
 pages, GPLv3) is built into `app/src/main/jniLibs/arm64-v8a/libxmrig.so`; its source,
 patches and build scripts are in [`native/`](native/README.md). When the library is present
 the service starts the real engine; a build without it (unit tests, a stripped checkout)
 falls back to a **simulation adapter**, and only then does the MINE screen show a `SIM`
 badge and SETTINGS say `ENGINE SIMULATED ADAPTER`. Simulation numbers are never presented
 as measurements.
+
+The wallet engine is monero_c `0.18.4.6-RC2` behind our own JNI shim:
+`libmonero_wallet2_api_c.so` (23,480,680 B) and `libshadowcore_wallet.so` (27,976 B), both
+16 KB aligned, both in the APK. A build without them cannot crash on class load: WALLET says
+`ENGINE PENDING` and runs the simulation, labelled as such.
 
 The JNI surface is frozen in [`docs/jni-interface.md`](docs/jni-interface.md); the Kotlin
 object is `com.corejbh.shadowcore.miner.NativeMiner` and its seven `native*` methods must
@@ -71,10 +109,15 @@ or Gradle looks for the keystore under a relative `?/.android`.
 16 KB ELF page alignment is checked by `tools/verify-16kb.sh`; the JNI contract by
 `tools/verify-jni-abi.sh`.
 
+A release build needs `keystore/keystore.properties` (git-ignored) or the
+`SHADOWCORE_KEYSTORE_*` environment variables, and is signed with the release key only.
+
 ## Install
 
-GitHub Releases + [Obtainium](https://github.com/ImranR98/Obtainium). ShadowCore is not on
-Google Play: on-device mining is not a Play policy fit.
+`shadowcore-v1.0.0-arm64-release.apk` from [Releases](../../releases/latest), or through
+[Obtainium](https://github.com/ImranR98/Obtainium) pointed at this repository. Android 8.0
+(API 26) or newer, `arm64-v8a` only. ShadowCore is not on Google Play: on-device mining is
+not a Play policy fit.
 
 ## Privacy
 
