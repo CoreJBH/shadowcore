@@ -188,10 +188,16 @@ data class ChainSnapshot(
 
     /** "32 out · 11 in", or the honest restricted-RPC fallback the spec asks for. */
     val peersLabel: String
-        get() = if (outgoingConnections == null && incomingConnections == null) {
-            "N/A (restricted)"
-        } else {
-            "${outgoingConnections ?: 0} out \u00B7 ${incomingConnections ?: 0} in"
+        get() {
+            val out = outgoingConnections
+            val incoming = incomingConnections
+            // A restricted monerod may omit the counts, and some builds report
+            // 0/0 instead of refusing the field. Both mean "not available".
+            return if (out == null && incoming == null || (out ?: 0) + (incoming ?: 0) == 0) {
+                "N/A (restricted)"
+            } else {
+                "${out ?: 0} out \u00B7 ${incoming ?: 0} in"
+            }
         }
 }
 

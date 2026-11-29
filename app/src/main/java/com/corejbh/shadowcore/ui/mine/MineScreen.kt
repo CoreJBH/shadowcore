@@ -269,11 +269,7 @@ private fun PoolCard(state: MineUiState) {
                 fontSize = 7f,
             )
             Chip(
-                when {
-                    settings.poolTls -> "STRATUM + TLS"
-                    settings.allowInsecureStratum -> "NO TLS"
-                    else -> "TLS REQUIRED"
-                },
+                if (settings.poolTls) "STRATUM + TLS" else "NO TLS",
                 tone = if (settings.poolTls) ChipTone.Dim else ChipTone.Amber,
                 height = 17.dp,
                 fontSize = 7f,

@@ -114,6 +114,13 @@ class ModelTextTest {
     }
 
     @Test
+    fun restrictedPeersFallBackToAnHonestLabel() {
+        assertEquals("N/A (restricted)", ChainSnapshot().peersLabel)
+        assertEquals("N/A (restricted)", ChainSnapshot(outgoingConnections = 0, incomingConnections = 0).peersLabel)
+        assertEquals("32 out \u00B7 11 in", ChainSnapshot(outgoingConnections = 32, incomingConnections = 11).peersLabel)
+    }
+
+    @Test
     fun chainSyncPercentIsBounded() {
         assertEquals(100, ChainSnapshot(height = 100, targetHeight = 100).syncPercent)
         assertEquals(50, ChainSnapshot(height = 50, targetHeight = 100).syncPercent)
