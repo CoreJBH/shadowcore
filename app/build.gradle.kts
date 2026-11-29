@@ -52,8 +52,8 @@ android {
         resourceConfigurations += listOf("en")
 
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
-        buildConfigField("String", "MINER_ABI", "\"v1\"")
-        buildConfigField("int", "MINER_ABI_VERSION", "1")
+        buildConfigField("String", "MINER_ABI", "\"v2\"")
+        buildConfigField("int", "MINER_ABI_VERSION", "2")
     }
 
     signingConfigs {

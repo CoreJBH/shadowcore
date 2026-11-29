@@ -239,7 +239,7 @@ private fun HashrateSessionCard(state: PulseUiState) {
     ScCard(padding = 9.dp) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             LabelText("HASHRATE \u00B7 SESSION")
-            TinyText("GH/S CONTINUOUS", color = Dim)
+            TinyText("H/S SAMPLES", color = Dim)
         }
         if (series.size >= 2) {
             Sparkline(values = series, modifier = Modifier.fillMaxWidth().height(34.dp).padding(top = 4.dp))

@@ -42,7 +42,7 @@ data class MineUiState(
     val chart: List<Double> get() = history.takeLast(range.points)
 
     val currentHashrate: Double?
-        get() = snapshot.hashrate10s ?: chart.lastOrNull()
+        get() = if (snapshot.state == MinerState.MINING) snapshot.hashrate10s else null
 
     val peakHashrate: Double?
         get() = snapshot.peakHashrate ?: chart.maxOrNull()
@@ -53,6 +53,7 @@ data class MineUiState(
     /** Change against the first sample of the visible window, not a fake 24h. */
     val deltaPercent: Double?
         get() {
+            if (snapshot.state != MinerState.MINING) return null
             val values = chart
             if (values.size < 2) return null
             val first = values.first()

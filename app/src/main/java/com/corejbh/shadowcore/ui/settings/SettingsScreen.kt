@@ -122,7 +122,7 @@ fun SettingsScreen(graph: AppGraph) {
                     )
                 }
                 SettingRow("TOR PROXY", subtitle = "${settings.torHost}:${settings.torPort}") {
-                    Box(Modifier.height(26.dp)) {
+                    Box(Modifier.height(30.dp)) {
                         ScTextField(torPort, { torPort = it }, "9050", keyboardType = KeyboardType.Number)
                     }
                 }
