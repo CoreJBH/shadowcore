@@ -14,7 +14,7 @@
 # library must then be 0x4000-aligned; tools/verify-16kb.sh checks it.
 
 cmake_minimum_required(VERSION 3.22.1)
-project(shadowcore_miner LANGUAGES C CXX)
+project(xmrig LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,17 +25,18 @@ add_compile_options(
     -fdata-sections
 )
 
-add_library(shadowcore_miner SHARED
-    # shadowcore_miner.cpp  (not present until the engine side lands)
+# The output must be libxmrig.so: NativeMiner loads it by that name.
+add_library(xmrig SHARED
+    # shadowcore_miner.cpp  (the JNI wrapper; not present until the engine side lands)
     placeholder.cpp
 )
 
-target_include_directories(shadowcore_miner PRIVATE include)
+target_include_directories(xmrig PRIVATE include)
 
 # The 16 KB alignment flags are explicit even though NDK r27+ defaults to them:
 # a prebuilt libxmrig.a archived with 4 KB alignment would otherwise drag the
 # final .so back to 4 KB without a word.
-target_link_options(shadowcore_miner PRIVATE
+target_link_options(xmrig PRIVATE
     -Wl,-z,max-page-size=16384
     -Wl,-z,common-page-size=16384
     -Wl,--gc-sections
