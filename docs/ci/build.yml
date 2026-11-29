@@ -45,6 +45,9 @@ jobs:
           tools/verify-jni-abi.sh
           tools/verify-16kb.sh app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Wallet native payload
+        run: sh native/wallet/verify.sh
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
