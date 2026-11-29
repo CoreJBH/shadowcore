@@ -39,6 +39,8 @@
 #include "3rdparty/rapidjson/stringbuffer.h"
 #include "3rdparty/rapidjson/writer.h"
 
+#include "pool_url.h"
+
 #include "backend/common/Hashrate.h"
 #include "backend/common/interfaces/IBackend.h"
 #include "base/api/interfaces/IApiRequest.h"
@@ -78,6 +80,10 @@ enum ExecMemMode : int32_t {
 /* ---- snapshot published by the sampler, read by JNI ---------------------- */
 
 struct StatsSnapshot {
+    /* When the sampler produced this, epoch milliseconds. The service copies it
+     * into the snapshot file and the UI reads freshness from it, not from the
+     * file's mtime (an mmap write does not reliably bump that). */
+    uint64_t tsMs;
     int32_t  state;
     int32_t  jit;
     int32_t  execmem;
@@ -98,11 +104,19 @@ struct StatsSnapshot {
 std::atomic<uint32_t> g_seq(0);
 StatsSnapshot         g_snap;          /* written only by the sampler */
 
+/*
+ * Seqlock, with the fences spelled out because ARM64 is the only target: g_snap
+ * is a plain struct, so the seq increment alone does not order its stores. The
+ * release fence after the copy keeps the payload stores before the even seq,
+ * and the acquire fence on the reader side keeps its copy before the re-check.
+ * (The snapshot file adds a CRC32 as a second net for the Kotlin reader.)
+ */
 inline void publish(const StatsSnapshot &s)
 {
     g_seq.fetch_add(1, std::memory_order_acq_rel);   /* odd: write in progress */
     std::atomic_thread_fence(std::memory_order_release);
     g_snap = s;
+    std::atomic_thread_fence(std::memory_order_release);
     g_seq.fetch_add(1, std::memory_order_acq_rel);   /* even: consistent */
 }
 
@@ -159,6 +173,13 @@ uint64_t nowMs()
 {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+/* Wall clock, so the value in the JSON means the same thing to Kotlin. */
+uint64_t epochMs()
+{
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
 std::string jstr(JNIEnv *env, jstring value)
@@ -265,6 +286,7 @@ void fillSnapshot(StatsSnapshot &s)
 {
     std::memset(&s, 0, sizeof(s));
 
+    s.tsMs      = epochMs();
     s.state     = g_engine.state.load(std::memory_order_relaxed);
     s.jit       = g_engine.jit.load(std::memory_order_relaxed);
     s.execmem   = g_engine.execmem.load(std::memory_order_relaxed);
@@ -348,8 +370,13 @@ void samplerLoop()
 
 /* ---- config ------------------------------------------------------------- */
 
-bool buildConfig(std::string &out, const std::string &url, const std::string &user,
-                 int threads, bool lightMode)
+/*
+ * `endpoint` is already normalised by parsePoolUrl(): a bare "host:port" with
+ * TLS named separately, never a scheme. Writing the scheme here as well as
+ * "tls" would leave two sources of truth for the same decision.
+ */
+bool buildConfig(std::string &out, const shadowcore::PoolEndpoint &endpoint,
+                 const std::string &user, int threads, bool lightMode)
 {
     using namespace rapidjson;
 
@@ -403,11 +430,11 @@ bool buildConfig(std::string &out, const std::string &url, const std::string &us
     Value pools(kArrayType);
     Value pool(kObjectType);
     pool.AddMember("coin", "monero", a);
-    pool.AddMember("url", Value(url.c_str(), a), a);
+    pool.AddMember("url", Value(endpoint.hostAndPort.c_str(), a), a);
     pool.AddMember("user", Value(user.c_str(), a), a);
     pool.AddMember("pass", "x", a);
     pool.AddMember("keepalive", true, a);
-    pool.AddMember("tls", false, a);
+    pool.AddMember("tls", endpoint.tls, a);
     pools.PushBack(pool, a);
     doc.AddMember("pools", pools, a);
 
@@ -507,6 +534,7 @@ void loopThreadMain(std::string configPath)
 
     StatsSnapshot empty;
     std::memset(&empty, 0, sizeof(empty));
+    empty.tsMs    = epochMs();
     empty.state   = STATE_STOPPED;
     empty.jit     = g_engine.jit.load();
     empty.execmem = g_engine.execmem.load();
@@ -547,16 +575,26 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
         g_engine.stopRequested.store(false);
     }
 
-    const std::string url       = jstr(env, poolUrl);
+    const std::string rawUrl    = jstr(env, poolUrl);
     const std::string walletStr = jstr(env, wallet);
     const std::string workerStr = jstr(env, worker);
     const std::string dir       = jstr(env, cacheDir);
 
-    if (url.empty() || walletStr.empty()) {
+    if (rawUrl.empty() || walletStr.empty()) {
         return env->NewStringUTF("pool url and wallet are required");
     }
     if (dir.empty()) {
         return env->NewStringUTF("cache dir is required");
+    }
+
+    /* One place decides TLS: a stratum+tcp/ssl/tls scheme, a bare host:port,
+     * or a clear error. The config then carries host:port and "tls" together. */
+    shadowcore::PoolEndpoint endpoint;
+    std::string urlError;
+    if (shadowcore::parsePoolUrl(rawUrl, &endpoint, &urlError) != shadowcore::PoolUrlStatus::OK) {
+        g_engine.lastError = urlError;
+        LOGI("pool url rejected: %s", urlError.c_str());
+        return env->NewStringUTF(urlError.c_str());
     }
 
     const int threadCount = threads > 0 ? threads : 1;
@@ -579,7 +617,7 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
 
     /* 2. config */
     std::string config;
-    if (!buildConfig(config, url, user, threadCount, lightMode == JNI_TRUE)) {
+    if (!buildConfig(config, endpoint, user, threadCount, lightMode == JNI_TRUE)) {
         return env->NewStringUTF("config build failed");
     }
 
@@ -599,7 +637,7 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
 
     g_engine.stopRequested.store(false);
     g_engine.state.store(STATE_STARTING);
-    g_engine.poolUrl = url;
+    g_engine.poolUrl = endpoint.hostAndPort;
     g_engine.lastError.clear();
 
     g_engine.loopThread = std::thread(loopThreadMain, configPath);
@@ -665,6 +703,7 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeGetStatsSnapshot(JNIEnv *env
     StatsSnapshot s;
     if (!readSnapshot(&s)) {
         std::memset(&s, 0, sizeof(s));
+        s.tsMs    = epochMs();
         s.state   = g_engine.state.load();
         s.jit     = g_engine.jit.load();
         s.execmem = g_engine.execmem.load();
@@ -676,13 +715,14 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeGetStatsSnapshot(JNIEnv *env
     const char *stateName = (s.state >= 0 && s.state <= STATE_ERROR)
         ? kStates[s.state] : "UNKNOWN";
 
-    char json[640];
+    char json[896];
     std::snprintf(json, sizeof(json),
-        "{\"state\":\"%s\",\"hashrateHs\":%.1f,\"hashrateHs60\":%.1f,\"hashrateHs15m\":%.1f,"
+        "{\"state\":\"%s\",\"ts\":%llu,\"hashrateHs\":%.1f,\"hashrateHs60\":%.1f,\"hashrateHs15m\":%.1f,"
         "\"accepted\":%llu,\"rejected\":%llu,\"totalShares\":%llu,\"hashesTotal\":%llu,"
         "\"difficulty\":%llu,\"activeThreads\":%u,\"jitActive\":%s,\"execMemMode\":%d,"
         "\"algo\":\"%s\",\"pool\":\"%s\",\"uptimeSec\":%llu}",
         stateName,
+        static_cast<unsigned long long>(s.tsMs),
         s.hs10, s.hs60, s.hs900,
         static_cast<unsigned long long>(s.accepted),
         static_cast<unsigned long long>(s.rejected),

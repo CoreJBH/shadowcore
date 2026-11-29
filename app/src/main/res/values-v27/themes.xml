@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        API 27 added the light-navigation-bar flag and the display-cutout mode.
+        On 26 the theme simply keeps the platform defaults; both attributes are
+        cosmetic and nothing reads them from code.
+    -->
+    <style name="Theme.ShadowCore" parent="Theme.ShadowCore.Base">
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

@@ -7,6 +7,8 @@ import com.corejbh.shadowcore.common.MoneroAddress
 import com.corejbh.shadowcore.data.settings.AppSettings
 import com.corejbh.shadowcore.data.vault.KeyVault
 import com.corejbh.shadowcore.miner.jni.EngineJson
+import com.corejbh.shadowcore.miner.jni.PoolUrl
+import com.corejbh.shadowcore.miner.jni.PoolUrlResult
 import com.corejbh.shadowcore.model.MinerState
 import com.corejbh.shadowcore.model.MiningSnapshot
 import com.corejbh.shadowcore.model.VaultKey
@@ -41,6 +43,12 @@ class MinerClient(
 
     suspend fun start(): Result<Unit> {
         val current = settings.value
+        // Checked here as well as in the engine so the user sees the reason in
+        // the app instead of a failed session in the :miner process.
+        val pool = PoolUrl.parse(current.poolUrl)
+        if (pool is PoolUrlResult.Invalid) {
+            return Result.failure(IllegalStateException(pool.message))
+        }
         if (NativeMiner.isAvailable() && !MoneroAddress.isPlausible(current.walletAddress)) {
             return Result.failure(IllegalStateException("Set a Monero wallet address before starting the engine."))
         }
@@ -95,7 +103,9 @@ class MinerClient(
 
     fun readFrame(): MinerFrame {
         val json = SnapshotReader.read(snapshotFile)
-        val age = SnapshotReader.ageMillis(snapshotFile)
+        // The age comes from the same copy that was parsed: reading the file
+        // twice could pair a payload with a different sample's timestamp.
+        val age = json?.let { SnapshotReader.ageMillis(it) }
         val snapshot = json?.let { text ->
             runCatching { EngineJson.fromFile(text) }.getOrNull()
         } ?: MiningSnapshot.IDLE

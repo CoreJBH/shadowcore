@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.ShadowCore" parent="@android:style/Theme.Material.NoActionBar">
+    <!--
+        minSdk is 26, so the two window attributes that only exist from API 27
+        (windowLightNavigationBar, windowLayoutInDisplayCutoutMode) live in
+        values-v27. A style with the same name there replaces this one on those
+        devices, which is why the shared part sits in its own parent.
+    -->
+    <style name="Theme.ShadowCore.Base" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/sc_bg_deep</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowNoTitle">true</item>
     </style>
+
+    <style name="Theme.ShadowCore" parent="Theme.ShadowCore.Base" />
 </resources>

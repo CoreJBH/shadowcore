@@ -9,12 +9,19 @@
 | AGP | 8.11.1 |
 | Kotlin | 2.0.21 |
 | compileSdk / targetSdk | 36 |
-| minSdk | 28 (Android 9) |
+| minSdk | 26 (Android 8.0) |
 | ABI | `arm64-v8a` only |
 | NDK (engine side) | `30.0.16248370` |
 | CMake | `3.22.1` |
 
 `local.properties` must point at the Android SDK (`sdk.dir=...`); it is git-ignored.
+
+minSdk is 26. The only API 28 call in the app is `Application.getProcessName()`, used to
+recognise the `:miner` process; `ShadowCoreApplication` guards it with
+`Build.VERSION.SDK_INT >= P` and reads `/proc/self/cmdline` on 26/27. The two theme
+attributes that arrived in API 27 (`windowLightNavigationBar`,
+`windowLayoutInDisplayCutoutMode`) live in `res/values-v27/themes.xml`, so lint's `NewApi`
+check stays at 0 errors with minSdk 26.
 
 ## Debug build and checks
 
@@ -23,6 +30,11 @@
 ./gradlew :app:lintDebug             # lint: 0 errors
 ./gradlew :app:assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The debug APK needs the standard `~/.android/debug.keystore`. On a container without a
+passwd entry for the build user, the JVM's `user.home` is not a directory and Gradle
+resolves the keystore to a relative `?/.android/debug.keystore`; pass `-Duser.home=$HOME`
+to `./gradlew` there.
 
 `minifyEnabled` is off for debug; release shrinking keeps OkHttp and Tink. A release build
 needs `keystore/keystore.properties` (git-ignored) or `SHADOWCORE_KEYSTORE_*` environment
@@ -45,17 +57,18 @@ zipalign -c -P 16 -v 4 app-debug.apk
 ```
 
 Every LOAD segment must print `0x4000`. The APK ships the engine library
-(`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, 8,294,952 B), so both checks run for real
+(`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, 8,301,880 B), so both checks run for real
 instead of reporting "nothing to check". `jniLibs.useLegacyPackaging` is `false`, which
 keeps the entry uncompressed and lets `zipalign -P 16` verify it.
 
 ## Native engine source
 
 `native/` holds the GPLv3 corresponding source of `libxmrig.so`: the JNI bridge
-(`jni/xmrig_jni.cpp`), the three XMRig patches, the build scripts, and the toolchain
-wrapper. `native/README.md` records the exact XMRig/libuv/OpenSSL versions, the shipped
-library's SHA-256, and the rebuild commands. Never change `jni/xmrig_jni.cpp` without
-rebuilding the library: the binary and that source must stay one pair.
+(`jni/xmrig_jni.cpp`), its pool-URL rules (`jni/pool_url.h`) with their host test
+(`test/run.sh`), the three XMRig patches, the build scripts, and the toolchain wrapper.
+`native/README.md` records the exact XMRig/libuv/OpenSSL versions, the shipped library's
+SHA-256, and the rebuild commands. Never change `jni/xmrig_jni.cpp` or `jni/pool_url.h`
+without rebuilding the library: the binary and those sources must stay one pair.
 
 ## Reproducibility
 

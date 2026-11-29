@@ -69,18 +69,46 @@ class OkHttpTransport(private val settings: () -> AppSettings) : NetworkTranspor
             .build()
     }
 
-    private val tor: OkHttpClient by lazy {
-        val current = settings()
-        base()
-            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(current.torHost, current.torPort)))
-            .dns(OnionDns)
-            .addInterceptor(cleartext)
-            .build()
-    }
+    /**
+     * One cached Tor client, keyed by the endpoint it was built for.
+     *
+     * The proxy address is read from settings at construction time, so a client
+     * built for `127.0.0.1:9050` would keep that proxy for the whole process if
+     * it were a plain `by lazy`. Changing the host or port in SETTINGS now
+     * builds a client for the new endpoint on the next request; the old one is
+     * dropped (OkHttp keeps its own connections until they idle out).
+     */
+    @Volatile
+    private var tor: TorClient? = null
+
+    private class TorClient(val key: String, val client: OkHttpClient)
 
     override fun client(transport: TransportKind): OkHttpClient = when (transport) {
         TransportKind.DIRECT -> direct
-        TransportKind.TOR -> tor
+        TransportKind.TOR -> {
+            val current = settings()
+            torClient(current.torHost, current.torPort)
+        }
+    }
+
+    private fun torClient(host: String, port: Int): OkHttpClient {
+        val key = "${host.trim().lowercase()}:$port"
+        tor?.let { if (it.key == key) return it.client }
+
+        return synchronized(this) {
+            val current = tor
+            if (current != null && current.key == key) {
+                current.client
+            } else {
+                val built = base()
+                    .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host.trim(), port)))
+                    .dns(OnionDns)
+                    .addInterceptor(cleartext)
+                    .build()
+                tor = TorClient(key, built)
+                built
+            }
+        }
     }
 
     override suspend fun torReachable(settings: AppSettings): Boolean {

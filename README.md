@@ -55,7 +55,11 @@ ABOUT, in the README and in the store description.
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-`minSdk 28`, `targetSdk 36`, `arm64-v8a` only. `NDK`/`CMake` are pinned in `docs/build.md`.
+The debug APK is signed with the usual `~/.android/debug.keystore`. On a build host whose
+`user.home` does not exist (a container without a passwd entry), pass `-Duser.home=$HOME`
+or Gradle looks for the keystore under a relative `?/.android`.
+
+`minSdk 26`, `targetSdk 36`, `arm64-v8a` only. `NDK`/`CMake` are pinned in `docs/build.md`.
 16 KB ELF page alignment is checked by `tools/verify-16kb.sh`; the JNI contract by
 `tools/verify-jni-abi.sh`.
 

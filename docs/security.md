@@ -52,6 +52,11 @@ can replace the stratum conversation, including which wallet the shares are cred
 What the build does guarantee is that the traffic is not readable on the wire, and that
 plaintext stratum is refused unless the user turns on ALLOW INSECURE STRATUM.
 
+The scheme decides TLS, once: `native/jni/pool_url.h` strips `stratum+ssl://` /
+`stratum+tcp://` (and `tls://`, `ssl://`, `tcp://`) and writes `host:port` with an explicit
+`tls` boolean into the engine config, refusing an unknown scheme before anything connects.
+A pool URL can therefore never be sent as plaintext because a flag disagreed with it.
+
 Until the engine adds pinning, treat TLS pool selection as "private, not proven": mine to
 a pool you trust, and prefer a pool you can reach over your own node or VPN. The engine
 never sends the wallet seed or signing material to a pool in any mode.

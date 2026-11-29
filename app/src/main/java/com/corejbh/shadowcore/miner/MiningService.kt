@@ -19,10 +19,10 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import com.corejbh.shadowcore.MainActivity
 import com.corejbh.shadowcore.R
 import com.corejbh.shadowcore.common.Hashrate
+import com.corejbh.shadowcore.miner.jni.PoolUrl
 import com.corejbh.shadowcore.model.EngineKind
 import com.corejbh.shadowcore.model.GateVerdict
 import com.corejbh.shadowcore.model.MinerState
@@ -128,7 +128,7 @@ class MiningService : Service() {
                 if (poolUrl.isBlank()) {
                     scope.launch { failStart("missing pool URL") }
                 } else {
-                    poolLabel = poolUrl.toUri().host ?: "Pool"
+                    poolLabel = PoolUrl.endpointOrNull(poolUrl)?.host ?: "Pool"
                     configuredThreads = intent.getIntExtra(EXTRA_THREADS, configuredThreads)
                     lightMode = intent.getBooleanExtra(EXTRA_LIGHT_MODE, lightMode)
                     stopBelow20 = intent.getBooleanExtra(EXTRA_STOP_BELOW_20, stopBelow20)
@@ -215,7 +215,11 @@ class MiningService : Service() {
                 acquireWakeLock()
                 handler.postDelayed(wakeLockRefresher, WAKE_REFRESH_MS)
                 startTicker()
-                publish(idleJson(MinerState.STARTING))
+                // The engine is up; the first tick adds its real numbers a second
+                // later. Publishing STARTING here left the file (and therefore the
+                // notification and the MINE screen) saying "starting" for a second
+                // after the process had already moved to MINING.
+                publish(idleJson(MinerState.MINING))
             } catch (error: Throwable) {
                 state = MinerState.ERROR
                 lastError = error.message ?: "engine start failed"

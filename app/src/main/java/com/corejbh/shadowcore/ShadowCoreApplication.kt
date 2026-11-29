@@ -1,7 +1,9 @@
 package com.corejbh.shadowcore
 
 import android.app.Application
+import android.os.Build
 import com.corejbh.shadowcore.core.AppGraph
+import java.io.File
 
 class ShadowCoreApplication : Application() {
 
@@ -27,6 +29,25 @@ class ShadowCoreApplication : Application() {
         if (!isMinerProcess()) graph
     }
 
-    private fun isMinerProcess(): Boolean =
-        (Application.getProcessName() ?: packageName) == "$packageName:miner"
+    private fun isMinerProcess(): Boolean = processName() == "$packageName:miner"
+
+    /**
+     * `Application.getProcessName()` is API 28; minSdk is 26, so API 26/27 read
+     * the same value from `/proc/self/cmdline` (world-readable for a process's
+     * own id). A failure to read it means "not the :miner process": the UI
+     * process builds its graph, and the worst case for the miner process is a
+     * DataStore opened twice, which the process separation already prevents.
+     */
+    private fun processName(): String? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            cmdlineProcessName()
+        }
+
+    private fun cmdlineProcessName(): String? = runCatching {
+        val bytes = File("/proc/self/cmdline").readBytes()
+        val end = bytes.indexOf(0.toByte()).let { if (it < 0) bytes.size else it }
+        String(bytes, 0, end, Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+    }.getOrNull()
 }

@@ -8,7 +8,7 @@ GPLv3 obligation that comes with linking XMRig into ShadowCore.
 | Item | Value |
 |---|---|
 | Shipped library | `app/src/main/jniLibs/arm64-v8a/libxmrig.so` |
-| Size / SHA-256 | 8,294,952 B / `b8b2621758fdc6306baeab9464bf473df196f4f3f02dba888e81c111476c0b81` |
+| Size / SHA-256 | 8,301,880 B / `0b79f4f0cf55497c5fa4f8ff5c54d3c4f850ad73fb975cbf98e0a581f970cfec` |
 | Build variant | `05-slim.sh`: RandomX + Argon2 only, TLS on, 16 KB pages |
 | XMRig | v6.27.0 (`be97bc8`) + 3 patches = `4c5e285` |
 | libuv | v1.44.2 (static) |
@@ -22,6 +22,7 @@ GPLv3 obligation that comes with linking XMRig into ShadowCore.
 env.sh                               shared environment (PRJ = this directory)
 cmake/android-api26-toolchain.cmake  NDK toolchain wrapper (find_root_path BOTH)
 jni/xmrig_jni.cpp                    JNI bridge: the seven NativeMiner functions
+jni/pool_url.h                       pool scheme -> host:port + tls (header-only)
 patches/0001-android-link-bionic-system-libs-and-build-a-libxmrig.patch
 patches/0002-core-make-the-2-summary-request-handlers-public.patch
 patches/0003-rx-runtime-JIT-gate-for-kernels-without-executable-m.patch
@@ -30,7 +31,9 @@ patches/0003-rx-runtime-JIT-gate-for-kernels-without-executable-m.patch
 03-xmrig.sh                           full engine: CLI + libxmrig.so → out/arm64-v8a
 05-slim.sh                            Monero-only libxmrig.so → out/arm64-v8a-slim
 07-verify.sh                          ELF/JNI/dependency/path-leak checks
-docs/JNI-INTERFACE.md                 the ABI contract the app implements
+test/pool_url_test.cpp                host test of the pool URL/TLS rules
+test/run.sh                           builds and runs it (clang++/g++/zig)
+docs/JNI-INTERFACE.md                 pointer to the ABI contract the app implements
 ```
 
 Patches: (1) bionic link line — NDK r30 has no `-lpthread`/`-lrt` stubs, and `main()` is
@@ -56,6 +59,7 @@ export ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370
 
 # 3. build and verify
 sh 01-libuv.sh && sh 02-openssl.sh && sh 03-xmrig.sh && sh 05-slim.sh && sh 07-verify.sh
+sh test/run.sh                        # pool URL/TLS rules, on the build host
 
 # 4. ship it
 cp out/arm64-v8a-slim/libxmrig.so ../app/src/main/jniLibs/arm64-v8a/libxmrig.so
