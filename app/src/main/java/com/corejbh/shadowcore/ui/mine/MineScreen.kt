@@ -98,7 +98,7 @@ fun MineScreen(graph: AppGraph, onOpenSettings: () -> Unit) {
             state.notice?.let { NoticeBand(it, onDismiss = viewModel::clearNotice) }
             HashrateHero(state, viewModel)
             EngineCard(state, viewModel)
-            PoolCard(state)
+            PoolCard(state, viewModel)
             if (state.plaintextBlocked) {
                 NoticeBand(
                     "This pool address is plaintext (NO TLS). START stays off until you enable ALLOW INSECURE STRATUM in SETTINGS, or point POOL at a TLS endpoint.",
@@ -257,7 +257,7 @@ private fun EngineCard(state: MineUiState, viewModel: MineViewModel) {
 }
 
 @Composable
-private fun PoolCard(state: MineUiState) {
+private fun PoolCard(state: MineUiState, viewModel: MineViewModel) {
     val settings = state.settings
     ScCard(padding = 10.dp) {
         SectionHeader("POOL") {
@@ -291,6 +291,39 @@ private fun PoolCard(state: MineUiState) {
             )
         }
         Divider(Modifier.padding(top = 7.dp, bottom = 1.dp))
+        Row(
+            Modifier.fillMaxWidth().height(22.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LabelText("PAYOUT WALLET")
+                Chip(
+                    state.payoutMode,
+                    tone = if (settings.poolWalletAuto) ChipTone.Orange else ChipTone.Dim,
+                    height = 16.dp,
+                    fontSize = 6.4f,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+            if (!settings.poolWalletAuto) {
+                Chip(
+                    "USE WALLET ADDRESS",
+                    tone = ChipTone.Orange,
+                    height = 18.dp,
+                    fontSize = 6.4f,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { viewModel.useWalletAddress() },
+                )
+            }
+        }
+        MonoText(
+            com.corejbh.shadowcore.wallet.WalletFormat.shortAddress(state.payoutWallet)
+                .takeIf { state.payoutWallet.isNotBlank() } ?: "NOT SET",
+            size = 10f,
+            color = if (state.payoutWallet.isNotBlank()) Color(0xFFB7C0D0) else Danger,
+        )
         KeyValueRow(
             "SHARE DIFFICULTY",
             state.snapshot.difficulty.takeIf { it > 0 }?.let { Difficulty.format(it.toString()) } ?: "\u2014",

@@ -1,6 +1,6 @@
-ShadowCore is a Monero workbench for Android: a mining session, the network's live pulse, and a remote node console in one dark, dense screen.
+ShadowCore is a Monero workbench for Android: a mining session, the network's live pulse, a local wallet and a remote node console in one dark, dense screen.
 
-MINE runs a light RandomX session in an isolated process with a foreground notification, honest power gates (thermal, battery, charging-only) and a start/stop that never resumes by itself. PULSE reads the chain from your own monerod over JSON-RPC: block height, difficulty, mempool and the reward of the last block. NODE connects to a community node, a LAN node or a Tor .onion address, and looks up blocks and transactions without a web explorer.
+MINE runs a light RandomX session in an isolated process with a foreground notification, honest power gates (thermal, battery, charging-only) and a start/stop that never resumes by itself. PULSE reads the chain from your own monerod over JSON-RPC: block height, difficulty, mempool and the reward of the last block. WALLET creates a 25-word seed with a backup check, restores from a seed at a chosen month, receives on labelled subaddresses with an on-device QR, and sends with the fee quoted before you approve. NODE connects to a community node, a LAN node or a Tor .onion address, and looks up blocks and transactions without a web explorer. NODE feeds WALLET its daemon, and WALLET feeds MINE its payout address; either link can be overridden.
 
 There are no accounts, no analytics, no ads and no telemetry. Settings and secrets stay on the device; the vault is encrypted with a key held by the Android Keystore.
 

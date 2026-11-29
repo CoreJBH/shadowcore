@@ -277,6 +277,15 @@ enum class VaultKey {
     POOL_PASSWORD,
     WORKER_ID,
     WALLET_SEED_REF,
+
+    /** Phase 2: the wallet file password, AES-256-GCM sealed by the Keystore. */
+    WALLET_PASSWORD,
+
+    /** Phase 2: [com.corejbh.shadowcore.wallet.WalletMeta] as JSON — no seed. */
+    WALLET_META,
+
+    /** Phase 2: the local transaction journal as JSON (sends this device signed). */
+    WALLET_JOURNAL,
 }
 
 /**

@@ -10,6 +10,7 @@ import com.corejbh.shadowcore.model.MinerState
 import com.corejbh.shadowcore.model.NetworkStats
 import com.corejbh.shadowcore.model.PowerGateState
 import com.corejbh.shadowcore.model.PriceQuote
+import com.corejbh.shadowcore.wallet.WalletLinks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,6 +39,8 @@ data class MineUiState(
     val power: PowerGateState = PowerGateState(),
     val cores: Int = 8,
     val notice: String? = null,
+    /** The open wallet's primary address, empty when none is open. */
+    val walletPrimary: String = "",
 ) {
     val chart: List<Double> get() = history.takeLast(range.points)
 
@@ -89,7 +92,12 @@ data class MineUiState(
             return xmr * usd
         }
 
-    val addressPlausible: Boolean get() = MoneroAddress.isPlausible(settings.walletAddress)
+    /** The address a share is credited to: the wallet's, or a typed override. */
+    val payoutWallet: String get() = WalletLinks.poolWallet(settings, walletPrimary)
+
+    val payoutMode: String get() = WalletLinks.poolWalletMode(settings, walletPrimary)
+
+    val addressPlausible: Boolean get() = MoneroAddress.isPlausible(payoutWallet)
 
     /** Plaintext stratum needs a TLS step or the explicit consent switch. */
     val plaintextBlocked: Boolean get() = !settings.poolTls && !settings.allowInsecureStratum
@@ -124,6 +132,12 @@ class MineViewModel(private val graph: AppGraph) : ViewModel() {
         }
         viewModelScope.launch {
             graph.chain.network.collect { network -> _state.update { it.copy(network = network) } }
+        }
+        viewModelScope.launch {
+            graph.wallet.state.collect { model ->
+                val primary = model.addresses[0] ?: model.meta?.address.orEmpty()
+                _state.update { it.copy(walletPrimary = primary) }
+            }
         }
         viewModelScope.launch {
             graph.power.state.collect { reader ->
@@ -175,11 +189,26 @@ class MineViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     fun start() {
+        val payout = _state.value.payoutWallet
         viewModelScope.launch(Dispatchers.IO) {
-            graph.miner.start().onFailure { error ->
+            graph.miner.start(payout).onFailure { error ->
                 _state.update { it.copy(notice = error.message) }
             }
         }
+    }
+
+    /** MINE's "USE WALLET ADDRESS": back to AUTO and adopt the wallet's address. */
+    fun useWalletAddress() {
+        viewModelScope.launch(Dispatchers.IO) {
+            graph.settingsRepository.setPoolWalletAuto(true)
+            val primary = _state.value.walletPrimary
+            if (primary.isNotBlank()) graph.settingsRepository.linkPoolWallet(primary)
+        }
+    }
+
+    /** Typing an address in SETTINGS keeps it: that is the manual override. */
+    fun useManualAddress(address: String) {
+        viewModelScope.launch(Dispatchers.IO) { graph.settingsRepository.setWalletAddress(address) }
     }
 
     fun stop() = graph.miner.stop()

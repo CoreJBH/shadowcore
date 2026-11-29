@@ -155,6 +155,10 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.crypto.tink:tink-android:1.7.0")
 
+    // QR encoding for RECEIVE. Pure Java, no network, no Play Services: the
+    // address is drawn locally from ZXing's encoder.
+    implementation("com.google.zxing:core:3.5.3")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

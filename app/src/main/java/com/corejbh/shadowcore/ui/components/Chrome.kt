@@ -65,6 +65,7 @@ fun AppHeader(
     modifier: Modifier = Modifier,
     action: HeaderAction? = HeaderAction.Settings,
     onAction: () -> Unit = {},
+    extraChip: Pair<String, ChipTone>? = null,
 ) {
     Row(
         modifier
@@ -101,6 +102,9 @@ fun AppHeader(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip(chipText, tone = chipTone, dot = true)
+            if (extraChip != null) {
+                Chip(extraChip.first, tone = extraChip.second)
+            }
             if (action != null) {
                 HeaderButton(action, onAction)
             }
@@ -148,7 +152,13 @@ fun ScreenColumn(
 
 @Composable
 fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
-    val items = listOf("MINE" to TabIcon.Mine, "PULSE" to TabIcon.Pulse, "NODE" to TabIcon.Node, "SETTINGS" to TabIcon.Settings)
+    val items = listOf(
+        "MINE" to TabIcon.Mine,
+        "PULSE" to TabIcon.Pulse,
+        "WALLET" to TabIcon.Wallet,
+        "NODE" to TabIcon.Node,
+        "SETTINGS" to TabIcon.Settings,
+    )
     Column(
         Modifier
             .fillMaxWidth()

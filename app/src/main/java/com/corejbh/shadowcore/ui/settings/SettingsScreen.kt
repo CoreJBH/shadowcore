@@ -205,21 +205,41 @@ fun SettingsScreen(graph: AppGraph) {
                     )
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
-                SettingRow("WALLET ADDRESS", subtitle = "95/106 characters, mainnet") {
-                    TinyText(
-                        if (state.settings.walletAddress.isBlank()) "EMPTY" else "SET",
-                        color = if (state.settings.walletAddress.isBlank()) Dim else GreenText,
-                    )
-                }
-                ScTextField(wallet, { wallet = it }, "4\u2026 or 8\u2026", height = 30.dp)
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                SettingRow("POOL PAYOUT WALLET", subtitle = "the WALLET tab fills this in AUTO") {
                     Chip(
-                        "SAVE ADDRESS",
-                        tone = ChipTone.Dim,
-                        height = 20.dp,
-                        fontSize = 6.8f,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { viewModel.setWalletAddress(wallet.trim()) },
+                        state.payoutMode,
+                        tone = if (state.settings.poolWalletAuto) ChipTone.Orange else ChipTone.Dim,
+                        height = 18.dp,
+                        fontSize = 6.6f,
                     )
+                    if (!state.settings.poolWalletAuto) {
+                        Chip(
+                            "USE WALLET ADDRESS",
+                            tone = ChipTone.Orange,
+                            height = 18.dp,
+                            fontSize = 6.4f,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { viewModel.useWalletAddress() },
+                        )
+                    }
+                }
+                if (state.settings.poolWalletAuto) {
+                    MonoText(
+                        com.corejbh.shadowcore.wallet.WalletFormat.shortAddress(state.payoutWallet)
+                            .takeIf { state.payoutWallet.isNotBlank() } ?: "OPEN THE WALLET TAB",
+                        size = 10f,
+                        color = if (state.payoutWallet.isNotBlank()) TextSoft else Dim,
+                    )
+                } else {
+                    ScTextField(wallet, { wallet = it }, "4\u2026 or 8\u2026", height = 30.dp)
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                        Chip(
+                            "SAVE ADDRESS",
+                            tone = ChipTone.Dim,
+                            height = 20.dp,
+                            fontSize = 6.8f,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { viewModel.setWalletAddress(wallet.trim()) },
+                        )
+                    }
                 }
             }
 

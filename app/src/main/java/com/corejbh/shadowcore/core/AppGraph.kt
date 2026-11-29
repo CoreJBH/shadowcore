@@ -19,10 +19,20 @@ import com.corejbh.shadowcore.ui.mine.MineViewModel
 import com.corejbh.shadowcore.ui.node.NodeViewModel
 import com.corejbh.shadowcore.ui.pulse.PulseViewModel
 import com.corejbh.shadowcore.ui.settings.SettingsViewModel
+import com.corejbh.shadowcore.ui.wallet.WalletViewModel
+import com.corejbh.shadowcore.wallet.NativeWallet
+import com.corejbh.shadowcore.wallet.NativeWalletBackend
+import com.corejbh.shadowcore.wallet.SimulatedWalletBackend
+import com.corejbh.shadowcore.wallet.WalletBackend
+import com.corejbh.shadowcore.wallet.WalletEngine
+import com.corejbh.shadowcore.wallet.WalletLinker
+import com.corejbh.shadowcore.wallet.WalletRepository
+import com.corejbh.shadowcore.wallet.WalletStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Manual dependency graph. Phase 1 has four consumers and no generated code, so
@@ -47,6 +57,44 @@ class AppGraph(context: Context) {
     val miner = MinerClient(appContext, vault, settingsRepository.state, log)
     val power = PowerReader(appContext, scope)
 
+    /**
+     * The wallet engine. On a build without libshadowcore_wallet.so the SIM
+     * adapter stands in, and the WALLET tab says so: no key material and no
+     * funds exist in that mode.
+     */
+    private val walletBackend: WalletBackend =
+        if (NativeWallet.available) NativeWalletBackend() else SimulatedWalletBackend()
+
+    val walletEngine = WalletEngine(
+        layout = WalletEngine.WalletLayout(
+            walletDir = File(appContext.filesDir, "wallet"),
+            backgroundCacheDir = File(appContext.cacheDir, "wallet-bg"),
+        ),
+        io = scope,
+        backend = walletBackend,
+    )
+
+    val wallet = WalletRepository(
+        engine = walletEngine,
+        store = WalletStore(vault),
+        settings = settingsRepository.state,
+        log = log,
+        scope = scope,
+        onWalletAddress = { address -> settingsRepository.linkPoolWallet(address) },
+    )
+
+    /** WALLET -> MINE: keeps the pool payout on the wallet while the mode is AUTO. */
+    private val walletLinker = WalletLinker(
+        settings = settingsRepository.state,
+        wallet = wallet.state,
+        writePoolWallet = { address -> settingsRepository.linkPoolWallet(address) },
+        scope = scope,
+    )
+
+    init {
+        walletLinker.start()
+    }
+
     val settings get() = settingsRepository.state
 
     /** The NODE screen's own pings share the one configured client. */
@@ -70,5 +118,6 @@ class AppGraph(context: Context) {
         initializer { PulseViewModel(this@AppGraph) }
         initializer { NodeViewModel(this@AppGraph) }
         initializer { SettingsViewModel(this@AppGraph) }
+        initializer { WalletViewModel(this@AppGraph) }
     }
 }

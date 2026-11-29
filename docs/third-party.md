@@ -12,6 +12,8 @@ ShadowCore is GPL-3.0 because it links XMRig. The rest of the stack:
 | Kotlin, kotlinx.coroutines | Apache-2.0 | language and concurrency |
 | OkHttp / Okio | Apache-2.0 | monerod JSON-RPC, price and fallback HTTP |
 | Google Tink (`tink-android`) | Apache-2.0 | AES-256-GCM vault |
+| ZXing core (`com.google.zxing:core`) | Apache-2.0 | QR encoding for the receive address (on-device, no network) |
+| monero_c `libmonero_wallet2_api_c.so` (when shipped) | BSD-3-Clause | wallet2 C API behind our JNI shim |
 | Inter | SIL Open Font License 1.1 | UI typeface (`licenses/OFL-Inter.txt`) |
 | JetBrains Mono | SIL Open Font License 1.1 | numeric typeface (`licenses/OFL-JetBrainsMono.txt`) |
 

@@ -61,6 +61,7 @@ fun NavIcon(kind: TabIcon, color: Color, modifier: Modifier = Modifier) {
             when (kind) {
                 TabIcon.Mine -> drawPickaxe(color)
                 TabIcon.Pulse -> drawPulse(color)
+                TabIcon.Wallet -> drawWallet(color)
                 TabIcon.Node -> drawCube(color)
                 TabIcon.Settings -> drawSliders(color)
             }
@@ -68,7 +69,33 @@ fun NavIcon(kind: TabIcon, color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-enum class TabIcon { Mine, Pulse, Node, Settings }
+enum class TabIcon { Mine, Pulse, Wallet, Node, Settings }
+
+/** A wallet with a card slot, the WALLET tab's mark. */
+private fun DrawScope.drawWallet(color: Color) {
+    val stroke = Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val body = Path().apply {
+        moveTo(3.2f, 7.4f)
+        lineTo(18.4f, 7.4f)
+        quadraticBezierTo(20.8f, 7.4f, 20.8f, 9.8f)
+        lineTo(20.8f, 17.4f)
+        quadraticBezierTo(20.8f, 19.8f, 18.4f, 19.8f)
+        lineTo(5.6f, 19.8f)
+        quadraticBezierTo(3.2f, 19.8f, 3.2f, 17.4f)
+        close()
+    }
+    drawPath(body, color.copy(alpha = 0.10f))
+    drawPath(body, color, style = stroke)
+    val flap = Path().apply {
+        moveTo(3.2f, 10.6f)
+        lineTo(14.6f, 10.6f)
+        quadraticBezierTo(16.4f, 10.6f, 16.4f, 12.4f)
+        quadraticBezierTo(16.4f, 14.2f, 14.6f, 14.2f)
+        lineTo(3.2f, 14.2f)
+    }
+    drawPath(flap, color, style = stroke)
+    drawCircle(color, radius = 0.95f, center = Offset(18.1f, 12.4f))
+}
 
 private fun DrawScope.drawPickaxe(color: Color) {
     val stroke = Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round)

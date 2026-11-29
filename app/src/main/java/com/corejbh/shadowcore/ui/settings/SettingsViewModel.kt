@@ -27,7 +27,13 @@ data class SettingsUiState(
     val versionName: String = "0.1.0",
     val commit: String = "dev",
     val abi: Int = 1,
-)
+    /** The open wallet's primary address, for the AUTO payout row. */
+    val walletPrimary: String = "",
+) {
+    val payoutWallet: String get() = com.corejbh.shadowcore.wallet.WalletLinks.poolWallet(settings, walletPrimary)
+
+    val payoutMode: String get() = com.corejbh.shadowcore.wallet.WalletLinks.poolWalletMode(settings, walletPrimary)
+}
 
 class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
@@ -45,6 +51,11 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         }
         viewModelScope.launch { graph.settings.collect { settings -> _state.update { it.copy(settings = settings) } } }
         viewModelScope.launch { graph.log.lines.collect { lines -> _state.update { it.copy(logs = lines) } } }
+        viewModelScope.launch {
+            graph.wallet.state.collect { model ->
+                _state.update { it.copy(walletPrimary = model.addresses[0] ?: model.meta?.address.orEmpty()) }
+            }
+        }
         refreshVault()
     }
 
@@ -105,6 +116,25 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun setWalletAddress(address: String) {
         viewModelScope.launch(Dispatchers.IO) { graph.settingsRepository.setWalletAddress(address) }
+    }
+
+    /** Back to AUTO: the payout address follows the wallet's primary address. */
+    fun useWalletAddress() {
+        viewModelScope.launch(Dispatchers.IO) {
+            graph.settingsRepository.setPoolWalletAuto(true)
+            val primary = _state.value.walletPrimary
+            if (primary.isNotBlank()) graph.settingsRepository.linkPoolWallet(primary)
+        }
+    }
+
+    fun setPoolWalletAuto(auto: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            graph.settingsRepository.setPoolWalletAuto(auto)
+            if (auto) {
+                val primary = _state.value.walletPrimary
+                if (primary.isNotBlank()) graph.settingsRepository.linkPoolWallet(primary)
+            }
+        }
     }
 
     fun setThreads(threads: Int) {

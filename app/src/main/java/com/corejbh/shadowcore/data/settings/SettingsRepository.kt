@@ -55,6 +55,19 @@ data class AppSettings(
     val pinEnabled: Boolean = false,
     val pinSha256: String = "",
     val torCircuitHops: Int = 3,
+
+    /**
+     * Phase 2 links. [poolWalletAuto] makes the pool payout address follow the
+     * wallet's primary address; a manual address turns it off. [walletNodeFollow]
+     * makes the wallet sync through the NODE tab's daemon and Tor settings; an
+     * override points it somewhere else without touching NODE.
+     */
+    val poolWalletAuto: Boolean = true,
+    val walletNodeFollow: Boolean = true,
+    val walletNodeHost: String = "",
+    val walletNodePort: Int = 18089,
+    val walletNodeTls: Boolean = true,
+    val walletNodeTransport: TransportKind = TransportKind.DIRECT,
 ) {
     /** stratum+tcp or stratum+ssl, exactly what nativeStart() receives. */
     val poolUrl: String
@@ -144,7 +157,32 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
 
     suspend fun setWorkerId(id: String) = update { it[Keys.WORKER_ID] = id.trim() }
 
-    suspend fun setWalletAddress(address: String) = update { it[Keys.WALLET] = address.trim() }
+    /** A typed address is a manual choice: it stops following the wallet. */
+    suspend fun setWalletAddress(address: String) = update {
+        it[Keys.WALLET] = address.trim()
+        it[Keys.WALLET_AUTO] = false
+    }
+
+    /** AUTO means "the wallet's primary address"; the linker writes the value. */
+    suspend fun setPoolWalletAuto(auto: Boolean) = update { it[Keys.WALLET_AUTO] = auto }
+
+    /** The linker's write: only lands while the address mode is AUTO. */
+    suspend fun linkPoolWallet(address: String) {
+        val clean = address.trim()
+        if (clean.isEmpty()) return
+        update { prefs ->
+            if (prefs[Keys.WALLET_AUTO] ?: true) prefs[Keys.WALLET] = clean
+        }
+    }
+
+    suspend fun setWalletNodeFollow(follow: Boolean) = update { it[Keys.WALLET_NODE_FOLLOW] = follow }
+
+    suspend fun setWalletNode(host: String, port: Int, tls: Boolean, transport: TransportKind) = update {
+        it[Keys.WALLET_NODE_HOST] = host.trim()
+        it[Keys.WALLET_NODE_PORT] = port.coerceIn(1, 65535)
+        it[Keys.WALLET_NODE_TLS] = tls
+        it[Keys.WALLET_NODE_TRANSPORT] = transport.name
+    }
 
     suspend fun setThreads(threads: Int) = update { it[Keys.THREADS] = threads.coerceIn(1, 32) }
 
@@ -201,6 +239,17 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
             allowInsecureStratum = bool(Keys.INSECURE_STRATUM, false),
             pinEnabled = bool(Keys.PIN_ENABLED, false),
             pinSha256 = prefs[Keys.PIN_SHA256].orEmpty(),
+            // An existing non-empty address that predates the link key was a
+            // manual choice, so it stays manual after the upgrade.
+            poolWalletAuto = prefs[Keys.WALLET_AUTO]
+                ?: prefs[Keys.WALLET].isNullOrBlank(),
+            walletNodeFollow = bool(Keys.WALLET_NODE_FOLLOW, true),
+            walletNodeHost = prefs[Keys.WALLET_NODE_HOST].orEmpty(),
+            walletNodePort = number(Keys.WALLET_NODE_PORT, 18089),
+            walletNodeTls = bool(Keys.WALLET_NODE_TLS, true),
+            walletNodeTransport = runCatching {
+                TransportKind.valueOf(text(Keys.WALLET_NODE_TRANSPORT, TransportKind.DIRECT.name))
+            }.getOrDefault(TransportKind.DIRECT),
         )
     }
 
@@ -228,5 +277,11 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
         val INSECURE_STRATUM = booleanPreferencesKey("privacy.insecureStratum")
         val PIN_ENABLED = booleanPreferencesKey("node.pinEnabled")
         val PIN_SHA256 = stringPreferencesKey("node.pinSha256")
+        val WALLET_AUTO = booleanPreferencesKey("pool.walletAuto")
+        val WALLET_NODE_FOLLOW = booleanPreferencesKey("wallet.nodeFollow")
+        val WALLET_NODE_HOST = stringPreferencesKey("wallet.nodeHost")
+        val WALLET_NODE_PORT = intPreferencesKey("wallet.nodePort")
+        val WALLET_NODE_TLS = booleanPreferencesKey("wallet.nodeTls")
+        val WALLET_NODE_TRANSPORT = stringPreferencesKey("wallet.nodeTransport")
     }
 }

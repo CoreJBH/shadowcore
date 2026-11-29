@@ -19,11 +19,13 @@ import com.corejbh.shadowcore.ui.mine.MineScreen
 import com.corejbh.shadowcore.ui.node.NodeScreen
 import com.corejbh.shadowcore.ui.pulse.PulseScreen
 import com.corejbh.shadowcore.ui.settings.SettingsScreen
+import com.corejbh.shadowcore.ui.wallet.WalletScreen
 
 private const val TAB_MINE = 0
 private const val TAB_PULSE = 1
-private const val TAB_NODE = 2
-private const val TAB_SETTINGS = 3
+private const val TAB_WALLET = 2
+private const val TAB_NODE = 3
+private const val TAB_SETTINGS = 4
 
 @Composable
 fun ShadowCoreRoot(graph: AppGraph) {
@@ -40,6 +42,7 @@ fun ShadowCoreRoot(graph: AppGraph) {
                 when (tab) {
                     TAB_MINE -> MineScreen(graph, onOpenSettings = { tab = TAB_SETTINGS })
                     TAB_PULSE -> PulseScreen(graph, onOpenSettings = { tab = TAB_SETTINGS })
+                    TAB_WALLET -> WalletScreen(graph, onOpenSettings = { tab = TAB_SETTINGS })
                     TAB_NODE -> NodeScreen(graph, onOpenSettings = { tab = TAB_SETTINGS })
                     else -> SettingsScreen(graph)
                 }

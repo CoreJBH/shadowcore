@@ -41,15 +41,20 @@ class MinerClient(
     private val app = context.applicationContext
     private val snapshotFile = File(app.filesDir, MiningService.SNAPSHOT_PATH)
 
-    suspend fun start(): Result<Unit> {
+    /**
+     * [payoutOverride] is the WALLET link's resolved address (AUTO mode). When it
+     * is blank the stored address is used, which is what a manual entry sets.
+     */
+    suspend fun start(payoutOverride: String? = null): Result<Unit> {
         val current = settings.value
+        val payout = payoutOverride?.trim()?.takeIf { it.isNotEmpty() } ?: current.walletAddress.trim()
         // Checked here as well as in the engine so the user sees the reason in
         // the app instead of a failed session in the :miner process.
         val pool = PoolUrl.parse(current.poolUrl)
         if (pool is PoolUrlResult.Invalid) {
             return Result.failure(IllegalStateException(pool.message))
         }
-        if (NativeMiner.isAvailable() && !MoneroAddress.isPlausible(current.walletAddress)) {
+        if (NativeMiner.isAvailable() && !MoneroAddress.isPlausible(payout)) {
             return Result.failure(IllegalStateException("Set a Monero wallet address before starting the engine."))
         }
         if (!current.poolTls && !current.allowInsecureStratum) {
@@ -67,7 +72,7 @@ class MinerClient(
         val intent = Intent(app, MiningService::class.java)
             .setAction(MiningService.ACTION_START)
             .putExtra(MiningService.EXTRA_POOL_URL, current.poolUrl)
-            .putExtra(MiningService.EXTRA_WALLET, current.walletAddress.trim())
+            .putExtra(MiningService.EXTRA_WALLET, payout)
             .putExtra(MiningService.EXTRA_WORKER, worker)
             .putExtra(MiningService.EXTRA_THREADS, current.threads)
             .putExtra(MiningService.EXTRA_LIGHT_MODE, current.mode == com.corejbh.shadowcore.model.RandomXMode.LIGHT)

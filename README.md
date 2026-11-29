@@ -16,18 +16,26 @@ session, the chain's live pulse, and a remote `monerod` console in one dense, da
 |---|---|
 | **MINE** | A light RandomX session in an isolated `:miner` process, with a `specialUse` foreground service, 1 Hz atomic snapshots, JIT/interpreter badges, pool details and honest power gates (40 °C throttles, 43 °C pauses, 20 % battery floor while unplugged, charging-only by default). |
 | **PULSE** | Block height, next-block ring, reward, network hashrate/difficulty, mempool and fee, a live block feed (`kB` / `weight`, never "gas"), and XMR/USD. |
+| **WALLET** | A local Monero wallet: create a 25-word seed (with a backup check), restore from a seed at a month's block height, receive on labelled subaddresses with a locally drawn QR, send with a fee quoted from an unsigned transaction, and a journal of what this device sent. Native `libshadowcore_wallet.so` + `libmonero_wallet2_api_c.so`; a build without them runs a labelled SIM adapter. |
 | **NODE** | Remote `monerod` JSON-RPC: MoneroWorld, a LAN node or a Tor `.onion` address, chain sync, peers, block/transaction lookup, and a `PUBLIC API · PRIVACY ↓` badge when the xmrchain fallback is in use. |
 | **SETTINGS** | Pool, threads, RandomX mode, power gates, Tor, pinning, the encrypted vault and a local-only diagnostics log. |
+
+The three work tabs are linked by default and each link can be broken on
+purpose: NODE's daemon and Tor setting are what WALLET syncs through, and the
+wallet's primary address is what MINE mines to. `USE WALLET ADDRESS` / `FOLLOW
+NODE` put a link back; a typed address or a wallet-only node overrides it. See
+[`docs/wallet-engine.md`](docs/wallet-engine.md).
 
 All text is English, all money is USD. There is no Korean string and no KRW anywhere:
 `tools/verify-english.py` fails the build if one appears.
 
 ## Status — M0
 
-The app skeleton, the four screens, the `:miner` process, the power gates, the RPC layer,
-the network transport and the encrypted vault are implemented and tested.
+The app skeleton, the five screens, the `:miner` process, the power gates, the RPC layer,
+the network transport, the encrypted vault and the wallet engine (JNI contract, 37 calls,
+SIM fallback, vault-backed metadata and send journal) are implemented and tested.
 
-**The native engine is in this repository from M0.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
+**The mining engine is in this repository from M0.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
 pages, GPLv3) is built into `app/src/main/jniLibs/arm64-v8a/libxmrig.so`; its source,
 patches and build scripts are in [`native/`](native/README.md). When the library is present
 the service starts the real engine; a build without it (unit tests, a stripped checkout)

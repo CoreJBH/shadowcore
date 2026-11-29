@@ -7,6 +7,7 @@
 | Chain reads | the node configured in NODE (or xmrchain.net as a labelled fallback) | Transport: Direct or Orbot SOCKS5 |
 | Market price | `api.coingecko.com` | PRIVACY → MARKET PRICE (off means no request) |
 | Mining | the pool in SETTINGS | plaintext requires ALLOW INSECURE STRATUM; the native engine connects directly (ABI v2 has no proxy parameter) |
+| Wallet sync | the same node as NODE (or the WALLET-only override), over its transport | Transport: Direct or Orbot SOCKS5; a `.onion` node forces Tor |
 
 There is no analytics SDK, no crash reporter, no account, no ad, and no update check.
 
@@ -35,6 +36,23 @@ Stored: pool password, worker id, node TLS pin, (Phase 2) wallet seed reference.
 If the Keystore invalidates its key (a lock-screen change can), old values become
 unreadable; the app reports "not set" rather than inventing a value, and the user re-enters
 them.
+
+## Wallet keys
+
+Phase 2 adds a wallet. The seed is written only by the engine, into the
+password-encrypted `.keys` file under `filesDir/wallet/`; the app never stores,
+prints or logs it. What the vault holds is the wallet file password, the public
+metadata (name, network, address, restore height, subaddress labels) and the
+local send journal — all AES-256-GCM ciphertext under the Keystore key.
+
+The wallet file password is kept so the WALLET tab opens without a prompt, which
+means an unlocked phone is enough provenance to spend. Treat the wallet like the
+phone: lock the screen. `allowBackup=false` also keeps the encrypted wallet file
+out of cloud backup and device transfer, so the seed is the only way to recover
+after a reinstall.
+
+`nativeSeed` is called only while the backup sheet is open; the result lives in
+the view model for that sheet and is dropped when it closes.
 
 ## TLS pinning
 
