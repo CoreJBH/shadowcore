@@ -16,6 +16,14 @@ GPLv3 obligation that comes with linking XMRig into ShadowCore.
 | NDK / API / ABI | r30 (`30.0.16248370`) / android-26 / `arm64-v8a` |
 | ELF | `ELF64`, `AArch64`, `DYN`, every `LOAD` at `0x4000`, `NEEDED` = `libdl, liblog, libm, libc` |
 
+## The wallet payload
+
+`native/wallet/` is the second native side (Phase 2): the JNI shim
+`libshadowcore_wallet.so` and the monero_c C API it compiles against, with the
+16 KB / ABI verification for both wallet libraries. See
+[`native/wallet/README.md`](wallet/README.md); the shipping hashes and rebuild
+commands are also in [`docs/build.md`](../docs/build.md).
+
 ## What is here
 
 ```

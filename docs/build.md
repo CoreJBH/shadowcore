@@ -70,6 +70,33 @@ keeps the entry uncompressed and lets `zipalign -P 16` verify it.
 SHA-256, and the rebuild commands. Never change `jni/xmrig_jni.cpp` or `jni/pool_url.h`
 without rebuilding the library: the binary and those sources must stay one pair.
 
+## Wallet engine payload
+
+Phase 2 ships two more libraries, both `arm64-v8a`, both 16 KB aligned:
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `app/src/main/jniLibs/arm64-v8a/libmonero_wallet2_api_c.so` | 23,480,680 B | `f0503068f2a8258d3b5af5a6d37a10c0bdb02315615dc09232116b84e07c6c54` |
+| `app/src/main/jniLibs/arm64-v8a/libshadowcore_wallet.so` | 27,288 B | `9ae72bd0de75bdde63eb05a418f1583f779b5e777f6d2d6ad3a25476f55591ce` |
+
+The first is the monero_c v0.18.4.6-RC2 release binary (LGPL-3.0, stripped); the
+second is the JNI shim compiled from `native/wallet/jni/shadowcore_wallet_jni.c`. The
+shim's `DT_NEEDED` names the engine, and Android resolves that by SONAME, so neither
+file may be renamed. `native/wallet/README.md` records provenance; `native/wallet/build.sh`
+strips the engine, compiles the shim and verifies the pair:
+
+```sh
+sh native/wallet/build.sh
+sh native/wallet/verify.sh              # ELF/16 KB, SONAME, ABI, JNI surface, path leak
+tools/verify-jni-abi.sh                 # both NativeMiner (7) and NativeWallet (37)
+```
+
+`libc++_shared.so` is deliberately **not** shipped: neither library needs it (the
+engine static-links the C++ runtime and the shim is plain C), so the `DT_NEEDED` list of
+the payload is `libc/libm/libdl/liblog` plus the engine for the shim. If a future engine
+build starts to need it, a 16 KB `libc++_shared.so` has to be placed in `jniLibs/` and
+`system/loadLibrary` order adjusted; `native/wallet/verify.sh` fails when that happens.
+
 ## Reproducibility
 
 - `android.experimental.enableSourceSetPathsMap=true` (already in `gradle.properties`)
