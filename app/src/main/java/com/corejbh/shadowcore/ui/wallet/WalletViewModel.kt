@@ -238,10 +238,14 @@ class WalletViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun applyMax() {
         val current = _state.value
-        val address = current.sendTo.trim().takeIf { MoneroAddress.isPlausible(it) } ?: ""
+        val typed = current.sendTo.trim()
+        if (!MoneroAddress.isPlausible(typed)) {
+            _state.update { it.copy(sendError = "Enter the destination address before using MAX.") }
+            return
+        }
         _state.update { it.copy(sendBusy = true, sendError = null) }
         viewModelScope.launch {
-            val max = repo.maxSpendable(address, current.sendPriority)
+            val max = repo.maxSpendable(typed, current.sendPriority)
             _state.update {
                 when {
                     max == null -> it.copy(sendBusy = false, sendError = "No spendable balance to use MAX with.")
