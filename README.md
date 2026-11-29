@@ -23,11 +23,14 @@ dark screen.
 
 ## Download
 
-`v1.0.1` carries `shadowcore-v1.0.1-arm64-release.apk`; its SHA-256 is in that release's
-`SHA256SUMS.txt`. Take it from [Releases](../../releases/latest) and check it before
-installing:
+`v1.0.1` carries `shadowcore-v1.0.1-arm64-release.apk` — 34,379,511 bytes (32.8 MB),
+SHA-256 `94f1345df9f68216d251f9d00fe85b2c66e46cb470817226992b0ecd155fea60`. The same hash
+is in the release's `SHA256SUMS.txt`. Take it from [Releases](../../releases/latest) and
+check it before installing:
 
 ```sh
+sha256sum shadowcore-v1.0.1-arm64-release.apk
+# 94f1345df9f68216d251f9d00fe85b2c66e46cb470817226992b0ecd155fea60
 sha256sum -c SHA256SUMS.txt --ignore-missing
 
 apksigner verify --print-certs shadowcore-v1.0.1-arm64-release.apk
@@ -86,7 +89,7 @@ All text is English, all money is USD. There is no Korean string and no KRW anyw
 The first published build carries the five screens, the `:miner` process, the power gates,
 the RPC layer, the network transport, the encrypted vault, the XMRig engine and the wallet
 engine (JNI contract, 38 calls, SIM fallback, vault-backed metadata and send journal) —
-320 unit tests, lint and the packaging checks pass on the release commit.
+173 unit tests, lint and the packaging checks pass on the release commit.
 
 **The mining engine is in the APK from the first build.** XMRig 6.27.0 (`arm64-v8a`, 16 KB
 pages, GPLv3) is built into `app/src/main/jniLibs/arm64-v8a/libxmrig.so`; its source,
