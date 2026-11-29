@@ -74,4 +74,5 @@ ShadowCore is licensed under the **GNU General Public License v3.0** (GPL-3.0), 
 links XMRig, which is GPLv3. See [`LICENSE`](LICENSE).
 
 XMRig is Copyright (c) 2016-2026 xmrig.com and contributors, licensed under GPLv3.
+Third-party notices, including the OFL font licenses, are in [`docs/third-party.md`](docs/third-party.md).
 Monero is a trademark of the Monero Project; this app is not affiliated with it.
