@@ -111,6 +111,26 @@ without a device, so the first real session is the smoke test in `docs/build.md`
 v1.0.1 exists because that smoke test found the wallet crash described at the top of this
 section, not because the build was clean.
 
+## Cryptography
+
+Monero hides the sender, the recipient and the amount; ShadowCore is a workbench
+on that chain, not a re-implementation of it. What the wallet reads, consensus
+enforces:
+
+| Construction | What it hides | What still holds |
+| --- | --- | --- |
+| Ring signature (CLSAG) | which member of the ring signed | one signature per output; a key image makes a second spend detectable |
+| Stealth / one-time address | the address that was published | only the holder of the view key can recognise the output |
+| RingCT (Pedersen commitments + Bulletproofs+) | every amount | commitments balance; the range proof keeps a value non-negative |
+| RandomX (memory-hard PoW) | the ASIC advantage | a general-purpose CPU stays competitive, which is why a phone mines at all |
+
+On the device: the wallet scans blocks from its restore height instead of asking a
+node for its own outputs, the wallet password, metadata and journal are AES-256-GCM
+ciphertext under an Android Keystore key, and `allowBackup=false` keeps them out of
+cloud backup and device transfer. The engine's stratum TLS has no certificate pin in
+its ABI — the traffic is encrypted, not impersonation-proof — and the release notes
+say so.
+
 ## Honest numbers
 
 Mining Monero on a phone earns very little. A light RandomX thread is roughly 100 H/s;
