@@ -24,13 +24,13 @@ dark screen.
 ## Download
 
 `v1.0.2` carries `shadowcore-v1.0.2-arm64-release.apk` — 34,396,843 bytes (32.8 MB),
-SHA-256 `9e0a9e13ef217a0f0a73c8246a44ada7104c43f748151775e26bf452e85b14a2`. The same hash
+SHA-256 `ab606fbafc587cd95838268ff58243d822ef1327c79bbc851fdb23e8a72488c4`. The same hash
 is in the release's `SHA256SUMS.txt`. Take it from [Releases](../../releases/latest) and
 check it before installing:
 
 ```sh
 sha256sum shadowcore-v1.0.2-arm64-release.apk
-# 9e0a9e13ef217a0f0a73c8246a44ada7104c43f748151775e26bf452e85b14a2
+# ab606fbafc587cd95838268ff58243d822ef1327c79bbc851fdb23e8a72488c4
 sha256sum -c SHA256SUMS.txt --ignore-missing
 
 apksigner verify --print-certs shadowcore-v1.0.2-arm64-release.apk

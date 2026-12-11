@@ -24,12 +24,11 @@ import javax.net.ssl.X509TrustManager
  * the same screen is deliberate — a user who has seen one pin field should not
  * have to guess which digest the other one wants.
  *
- * [chainTrusted] is what a normal handshake (Android's trust store, hostname
- * check) thought of the certificate. A public pool should be true, and then the
- * fetch itself was not exposed to a man in the middle. A pool on a self-signed
- * certificate is false, and the digest then has to be confirmed out of band —
- * the screen says so instead of letting the user believe the fetch proved
- * anything.
+ * [chainTrusted] is whether this device's own trust store accepts the chain for
+ * that host. A public pool should be true, and then the fetch itself was not
+ * exposed to a man in the middle. A pool on a self-signed certificate is false,
+ * and the digest then has to be confirmed out of band — the screen says so
+ * instead of letting the user believe the fetch proved anything.
  */
 data class PoolCertificate(
     val host: String,
@@ -47,11 +46,13 @@ data class PoolCertificate(
  * above.
  *
  * The probe is not an authentication step. It sends nothing to the pool — no
- * login, no wallet, no worker — and the permissive second handshake exists only
- * so a self-signed pool (the normal case for a P2Pool node) can be pinned at all.
- * The only thing that makes the displayed digest trustworthy is the user's own
- * confirmation that they typed the right address, which is why the dialog asks
- * for that confirmation before it saves anything.
+ * login, no wallet, no worker — and it connects once. The handshake itself is
+ * permissive only so a self-signed pool (the normal case for a P2Pool node) can
+ * be pinned at all; whether this device would have trusted the certificate is
+ * then judged offline from the session it already received. The only thing that
+ * makes the displayed digest trustworthy is the user's own confirmation that
+ * they typed the right address, which is why the dialog asks for that
+ * confirmation before it saves anything.
  */
 object PoolCertificateProbe {
 
@@ -90,28 +91,47 @@ object PoolCertificateProbe {
     }
 
     /**
-     * Reads the certificate twice: once through Android's own trust store (to
-     * learn whether the chain is publicly trusted) and once through the probe
-     * trust manager (to get the certificate even when it is self-signed).
-     */
+     * Reads the certificate in one handshake and judges it offline: the chain
+     * against this device's trust store, and the hostname against the session's
+     * certificate. One connection is enough, and the pool sees nothing but a TLS
+     * client that goes away.
+      */
     fun fetch(host: String, port: Int, timeoutMs: Int = 10_000): Result<PoolCertificate> {
         val cleanHost = host.trim().removePrefix("stratum+ssl://").removePrefix("stratum+tcp://")
             .substringBefore('/').substringBefore(':')
         if (cleanHost.isEmpty()) return Result.failure(IllegalArgumentException("enter a pool host first"))
         if (port !in 1..65535) return Result.failure(IllegalArgumentException("pool port is out of range"))
 
-        val trusted = handshake(cleanHost, port, timeoutMs, permissive = false).isSuccess
-        return handshake(cleanHost, port, timeoutMs, permissive = true).map { certificate ->
-            PoolCertificate(
-                host = cleanHost,
-                port = port,
-                derSha256Hex = derSha256Hex(certificate),
-                spkiSha256Base64 = spkiSha256Base64(certificate),
-                subject = certificate.subjectX500Principal.name,
-                issuer = certificate.issuerX500Principal.name,
-                notAfter = certificate.notAfter.toString(),
-                chainTrusted = trusted,
-            )
+        return runCatching {
+            val context = SSLContext.getInstance("TLS")
+            context.init(null, arrayOf<TrustManager>(PROBE_TRUST), SecureRandom())
+            val socket = context.socketFactory.createSocket() as SSLSocket
+            try {
+                socket.soTimeout = timeoutMs
+                socket.connect(InetSocketAddress(cleanHost, port), timeoutMs)
+                if (!isIpLiteral(cleanHost)) {
+                    val params = socket.sslParameters
+                    params.serverNames = listOf(SNIHostName(cleanHost))
+                    socket.sslParameters = params
+                }
+                socket.startHandshake()
+
+                val session = socket.session
+                val certificate = session.peerCertificates.firstOrNull() as? X509Certificate
+                    ?: error("the pool presented no certificate")
+                PoolCertificate(
+                    host = cleanHost,
+                    port = port,
+                    derSha256Hex = derSha256Hex(certificate),
+                    spkiSha256Base64 = spkiSha256Base64(certificate),
+                    subject = certificate.subjectX500Principal.name,
+                    issuer = certificate.issuerX500Principal.name,
+                    notAfter = certificate.notAfter.toString(),
+                    chainTrusted = chainTrusted(session, cleanHost),
+                )
+            } finally {
+                runCatching { socket.close() }
+            }
         }.recoverCatching { error ->
             throw IllegalStateException(
                 error.message?.takeIf { it.isNotBlank() } ?: "the TLS handshake did not complete",
@@ -120,33 +140,31 @@ object PoolCertificateProbe {
         }
     }
 
-    private fun handshake(host: String, port: Int, timeoutMs: Int, permissive: Boolean): Result<X509Certificate> =
-        runCatching {
-            val context = SSLContext.getInstance("TLS")
-            context.init(
-                null,
-                if (permissive) arrayOf<TrustManager>(PROBE_TRUST) else null,
-                SecureRandom(),
+    /**
+     * Whether Android's own trust store accepts this chain for this host. Asked
+     * of the received session, not of a second connection: the probe already has
+     * the chain, and a duplicated handshake would only tell the pool twice that
+     * someone is looking.
+     */
+    private fun chainTrusted(session: javax.net.ssl.SSLSession, host: String): Boolean {
+        val chain = runCatching {
+            session.peerCertificates.map { it as X509Certificate }.toTypedArray()
+        }.getOrNull() ?: return false
+        val store = runCatching {
+            val factory = javax.net.ssl.TrustManagerFactory.getInstance(
+                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm(),
             )
-            val socket = context.socketFactory.createSocket() as SSLSocket
-            try {
-                socket.soTimeout = timeoutMs
-                socket.connect(InetSocketAddress(host, port), timeoutMs)
-                val params = socket.sslParameters
-                if (!isIpLiteral(host)) {
-                    params.serverNames = listOf(SNIHostName(host))
-                }
-                if (!permissive) {
-                    params.endpointIdentificationAlgorithm = "HTTPS"
-                }
-                socket.sslParameters = params
-                socket.startHandshake()
-                socket.session.peerCertificates.firstOrNull() as? X509Certificate
-                    ?: error("the pool presented no certificate")
-            } finally {
-                runCatching { socket.close() }
-            }
-        }
+            factory.init(null as java.security.KeyStore?)
+            factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
+        }.getOrNull() ?: return false
+        val verified = runCatching { store.checkServerTrusted(chain, chain.first().publicKey.algorithm) }
+            .isSuccess
+        if (!verified) return false
+        if (isIpLiteral(host)) return true
+        return runCatching {
+            javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
+        }.getOrDefault(false)
+    }
 
     fun hex(bytes: ByteArray): String = buildString(bytes.size * 2) {
         for (byte in bytes) {
