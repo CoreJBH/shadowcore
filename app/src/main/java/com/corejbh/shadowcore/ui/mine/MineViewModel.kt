@@ -9,8 +9,11 @@ import com.corejbh.shadowcore.data.settings.AppSettings
 import com.corejbh.shadowcore.model.MinerState
 import com.corejbh.shadowcore.model.NetworkStats
 import com.corejbh.shadowcore.model.PowerGateState
+import com.corejbh.shadowcore.model.PoolHost
 import com.corejbh.shadowcore.model.PriceQuote
+import com.corejbh.shadowcore.model.VaultKey
 import com.corejbh.shadowcore.wallet.WalletLinks
+import com.corejbh.shadowcore.ui.components.ChipTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,6 +44,8 @@ data class MineUiState(
     val notice: String? = null,
     /** The open wallet's primary address, empty when none is open. */
     val walletPrimary: String = "",
+    /** A pool pin digest really is in the vault (never the value itself). */
+    val poolPinStored: Boolean = false,
 ) {
     val chart: List<Double> get() = history.takeLast(range.points)
 
@@ -102,6 +107,52 @@ data class MineUiState(
     /** Plaintext stratum needs a TLS step or the explicit consent switch. */
     val plaintextBlocked: Boolean get() = !settings.poolTls && !settings.allowInsecureStratum
 
+    /** The one badge the POOL card, the header chip and the START gate share. */
+    val pinState: PoolPinState
+        get() = PoolPinState.of(
+            poolTls = settings.poolTls,
+            pinEnabled = settings.poolPinEnabled,
+            pinStored = poolPinStored,
+            pinHost = settings.poolPinHost,
+            poolHost = settings.poolHost,
+            engineTls = snapshot.tls,
+        )
+
+    /** The engine saw a different certificate: START stays off. */
+    val pinBlocked: Boolean get() = pinState == PoolPinState.PinMismatch
+
+    /** A TLS pool with no pin for this host is refused before it connects. */
+    val pinMissing: Boolean
+        get() = pinState == PoolPinState.Unpinned || pinState == PoolPinState.PinOtherHost
+
+    val startBlocked: Boolean get() = pinBlocked || pinMissing || plaintextBlocked
+
+    /** The header's second chip: the one thing the session's identity is doing. */
+    val headerPinChip: Pair<String, ChipTone>?
+        get() = when (pinState) {
+            PoolPinState.PinnedVerified -> "PINNED" to ChipTone.Green
+            PoolPinState.Unpinned -> "UNPINNED" to ChipTone.Amber
+            PoolPinState.PinMismatch -> "MISMATCH" to ChipTone.Danger
+            PoolPinState.PinOtherHost,
+            PoolPinState.PinSetNotVerified,
+            PoolPinState.TlsFailed,
+            -> "UNVERIFIED" to ChipTone.Dim
+            PoolPinState.NoTls, PoolPinState.NoTlsPinIdle -> null
+        }
+
+    /** The POOL card's certificate row: state first, host only when it matters. */
+    val poolCertLabel: String
+        get() = when (pinState) {
+            PoolPinState.NoTls -> "\u2014"
+            PoolPinState.NoTlsPinIdle -> "PIN IDLE \u00B7 TLS OFF"
+            PoolPinState.Unpinned -> "NO PIN FOR THIS HOST"
+            PoolPinState.PinSetNotVerified -> "SHA-256 PIN \u00B7 NOT PROVEN"
+            PoolPinState.PinnedVerified -> "SHA-256 PIN \u00B7 VERIFIED"
+            PoolPinState.PinMismatch -> "ENGINE BLOCKED THE POOL"
+            PoolPinState.PinOtherHost -> "PIN FOR " + PoolHost.normalize(settings.poolPinHost).uppercase()
+            PoolPinState.TlsFailed -> "HANDSHAKE FAILED"
+        }
+
     private companion object {
         const val BLOCK_REWARD_XMR = 0.6
         const val BLOCKS_PER_DAY = 720.0
@@ -119,6 +170,7 @@ class MineViewModel(private val graph: AppGraph) : ViewModel() {
     init {
         viewModelScope.launch {
             graph.settings.collect { settings ->
+                val previous = _state.value.settings
                 _state.update { current ->
                     current.copy(
                         settings = settings,
@@ -127,6 +179,14 @@ class MineViewModel(private val graph: AppGraph) : ViewModel() {
                             chargingOnly = settings.chargingOnly,
                         ),
                     )
+                }
+                // The digest lives in the vault, so a settings change can move the
+                // pin state without changing any value this flow carries.
+                if (previous.poolHost != settings.poolHost ||
+                    previous.poolPinHost != settings.poolPinHost ||
+                    previous.poolPinEnabled != settings.poolPinEnabled
+                ) {
+                    refreshPin()
                 }
             }
         }
@@ -158,7 +218,21 @@ class MineViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** The screen calls this so the 1 Hz read stops when MINE is not visible. */
     fun setActive(active: Boolean) {
-        if (active) startFrames() else frameJob?.cancel()
+        if (active) {
+            startFrames()
+            refreshPin()
+        } else {
+            frameJob?.cancel()
+        }
+    }
+
+    /** Reads only whether a digest exists; the value never reaches the UI state. */
+    private fun refreshPin() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stored = runCatching { graph.vault.getText(VaultKey.POOL_TLS_PIN) }
+                .getOrNull()?.isNotBlank() == true
+            _state.update { it.copy(poolPinStored = stored) }
+        }
     }
 
     private fun startFrames() {

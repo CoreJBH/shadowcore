@@ -12,7 +12,7 @@ dark screen.
 </p>
 
 <p align="center">
-  <img alt="Release v1.0.1" src="https://img.shields.io/badge/release-v1.0.1-ff6600?style=flat-square">
+  <img alt="Release v1.0.2" src="https://img.shields.io/badge/release-v1.0.2-ff6600?style=flat-square">
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square">
   <img alt="ABI arm64-v8a" src="https://img.shields.io/badge/ABI-arm64--v8a-38bdf8?style=flat-square">
   <img alt="RandomX, XMRig 6.27.0" src="https://img.shields.io/badge/RandomX-XMRig%206.27.0-fb8c00?style=flat-square">
@@ -23,23 +23,23 @@ dark screen.
 
 ## Download
 
-`v1.0.1` carries `shadowcore-v1.0.1-arm64-release.apk` — 34,379,511 bytes (32.8 MB),
-SHA-256 `94f1345df9f68216d251f9d00fe85b2c66e46cb470817226992b0ecd155fea60`. The same hash
+`v1.0.2` carries `shadowcore-v1.0.2-arm64-release.apk` — 34,396,843 bytes (32.8 MB),
+SHA-256 `9e0a9e13ef217a0f0a73c8246a44ada7104c43f748151775e26bf452e85b14a2`. The same hash
 is in the release's `SHA256SUMS.txt`. Take it from [Releases](../../releases/latest) and
 check it before installing:
 
 ```sh
-sha256sum shadowcore-v1.0.1-arm64-release.apk
-# 94f1345df9f68216d251f9d00fe85b2c66e46cb470817226992b0ecd155fea60
+sha256sum shadowcore-v1.0.2-arm64-release.apk
+# 9e0a9e13ef217a0f0a73c8246a44ada7104c43f748151775e26bf452e85b14a2
 sha256sum -c SHA256SUMS.txt --ignore-missing
 
-apksigner verify --print-certs shadowcore-v1.0.1-arm64-release.apk
+apksigner verify --print-certs shadowcore-v1.0.2-arm64-release.apk
 # Signer #1 certificate SHA-256 digest: 0bcfdef6741d10c6eedf17240f78f8bfad44c0351bd7f96db3196df223cfcaa2
 # CN=CoreJBH, OU=ShadowCore, RSA 4096
 ```
 
-The APK is signed with the release key, never the debug key. `versionCode` is 2 and
-`versionName` is `1.0.1`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only. ShadowCore is not
+The APK is signed with the release key, never the debug key. `versionCode` is 3 and
+`versionName` is `1.0.2`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only. ShadowCore is not
 on Google Play — on-device mining is not a Play policy fit — so the release lives on GitHub
 and in [Obtainium](https://github.com/ImranR98/Obtainium), which can follow this repository
 and install each new release.
@@ -62,6 +62,37 @@ NODE` put a link back; a typed address or a wallet-only node overrides it. See
 
 All text is English, all money is USD. There is no Korean string and no KRW anywhere:
 `tools/verify-english.py` fails the build if one appears.
+
+## Status — v1.0.2
+
+`v1.0.2` makes a TLS pool an authenticated endpoint instead of a merely encrypted one, and
+puts every pin in one place:
+
+- **Pool certificate pinning, end to end.** The engine ABI gains its eighth argument
+  (`nativeStart(..., tlsFingerprintHex)`, ABI 3) and the bridge writes `tls-fingerprint` into
+  the pool config, so XMRig compares the pool certificate's DER SHA-256 itself and drops the
+  connection **before login** when it differs. `libxmrig.so` was rebuilt from XMRig 6.27.0
+  with the same three patches; its size and SHA-256 are in `native/README.md`.
+- **SETTINGS fetches the digest.** `FETCH CERT` does one TLS handshake to the pool, shows the
+  DER SHA-256 (hex, what the engine compares) and the SPKI SHA-256 (base64, what the NODE pin
+  takes), and saves only after `I checked the pool address before fetching.` A typed 64-hex
+  digest works too; a base64 SPKI pin is refused with the reason, not converted.
+- **Eight states, one function.** `PoolPinState.of` decides `NO TLS`, `NO TLS · PIN IDLE`,
+  `UNPINNED`, `PIN SET · NOT VERIFIED`, `PINNED & VERIFIED`, `PIN MISMATCH — BLOCKED`,
+  `PIN SET · OTHER HOST` and `TLS FAILED`; the POOL card, the header chip and the START gate
+  all read that one value. A TLS pool does not start without a pin for its host, a pin
+  captured for another host is never reused, and `ALLOW INSECURE STRATUM` only ever applies to
+  a plaintext pool.
+- **The engine reports its verdict.** Every snapshot carries `"tls"` as `OFF`, `UNVERIFIED`,
+  `VERIFIED`, `MISMATCH` or `FAILED`; a snapshot without it reads `PIN SET · NOT VERIFIED`
+  instead of a verification that did not happen.
+- **One source per secret.** 1.0.1 kept the node pin digest in the settings file *and* in the
+  vault; the settings copy is migrated into the vault on first launch and deleted, and the
+  RPC client reads the digest from the vault per call.
+
+196 unit tests, `:app:lintDebug` with 0 errors and 0 Korean strings pass on the release
+commit. A build without the new library reports ABI 3 but says `PIN SET · NOT VERIFIED`:
+verification is never assumed.
 
 ## Status — v1.0.1
 
@@ -108,8 +139,8 @@ The JNI surface is frozen in [`docs/jni-interface.md`](docs/jni-interface.md); t
 object is `com.corejbh.shadowcore.miner.NativeMiner` and its seven `native*` methods must
 keep their names because the C symbols are named after them. The repository's checks run
 without a device, so the first real session is the smoke test in `docs/build.md` — and
-v1.0.1 exists because that smoke test found the wallet crash described at the top of this
-section, not because the build was clean.
+v1.0.1 exists because that smoke test found the wallet crash described above, not because
+the build was clean.
 
 ## Cryptography
 
@@ -127,9 +158,9 @@ enforces:
 On the device: the wallet scans blocks from its restore height instead of asking a
 node for its own outputs, the wallet password, metadata and journal are AES-256-GCM
 ciphertext under an Android Keystore key, and `allowBackup=false` keeps them out of
-cloud backup and device transfer. The engine's stratum TLS has no certificate pin in
-its ABI — the traffic is encrypted, not impersonation-proof — and the release notes
-say so.
+cloud backup and device transfer. A pool's stratum TLS is authenticated by a pinned
+certificate digest (ABI 3, `tls-fingerprint`), so the pool cannot be impersonated quietly;
+the NODE tab's RPC pin is an optional SPKI pin on top of that.
 
 ## Honest numbers
 
@@ -158,7 +189,7 @@ A release build needs `keystore/keystore.properties` (git-ignored) or the
 
 ## Install
 
-`shadowcore-v1.0.1-arm64-release.apk` from [Releases](../../releases/latest), or through
+`shadowcore-v1.0.2-arm64-release.apk` from [Releases](../../releases/latest), or through
 [Obtainium](https://github.com/ImranR98/Obtainium) pointed at this repository. Android 8.0
 (API 26) or newer, `arm64-v8a` only. ShadowCore is not on Google Play: on-device mining is
 not a Play policy fit.
@@ -168,7 +199,7 @@ not a Play policy fit.
 No account, no analytics, no crash reporter, no ad. Settings and secrets stay on the device;
 the vault is AES-256-GCM under a key only the Android Keystore can use, and backups are
 disabled. Node and price requests can go through Orbot's SOCKS5; the mining connection
-itself is made by XMRig (ABI v2 has no proxy parameter). See
+itself is made by XMRig (ABI v3 added the pool pin; it still has no proxy parameter). See
 [`docs/security.md`](docs/security.md).
 
 ## License

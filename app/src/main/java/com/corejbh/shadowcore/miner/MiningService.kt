@@ -125,8 +125,15 @@ class MiningService : Service() {
                 val poolUrl = intent.getStringExtra(EXTRA_POOL_URL).orEmpty()
                 val wallet = intent.getStringExtra(EXTRA_WALLET).orEmpty()
                 val worker = intent.getStringExtra(EXTRA_WORKER).orEmpty()
+                val tlsPin = intent.getStringExtra(EXTRA_TLS_PIN).orEmpty().trim()
                 if (poolUrl.isBlank()) {
                     scope.launch { failStart("missing pool URL") }
+                } else if (poolUrl.startsWith("stratum+ssl://") && tlsPin.isBlank()) {
+                    // Defense in depth: the screen and MinerClient already refuse
+                    // this, but a TLS session must never start unpinned even from
+                    // a stray intent, because an unpinned pool can impersonate
+                    // the one the user thinks they are mining to.
+                    scope.launch { failStart("a TLS pool needs a pinned certificate") }
                 } else {
                     poolLabel = PoolUrl.endpointOrNull(poolUrl)?.host ?: "Pool"
                     configuredThreads = intent.getIntExtra(EXTRA_THREADS, configuredThreads)
@@ -134,7 +141,7 @@ class MiningService : Service() {
                     stopBelow20 = intent.getBooleanExtra(EXTRA_STOP_BELOW_20, stopBelow20)
                     chargingOnly = intent.getBooleanExtra(EXTRA_CHARGING_ONLY, chargingOnly)
                     gate = gate.copy(stopBelow20 = stopBelow20, chargingOnly = chargingOnly)
-                    scope.launch { startMining(poolUrl, wallet, worker) }
+                    scope.launch { startMining(poolUrl, wallet, worker, tlsPin) }
                 }
             }
             ACTION_STOP -> scope.launch { stopMining(StopReason.USER) }
@@ -177,7 +184,7 @@ class MiningService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun startMining(poolUrl: String, wallet: String, worker: String) {
+    private suspend fun startMining(poolUrl: String, wallet: String, worker: String, tlsPin: String) {
         mutex.withLock {
             if (state == MinerState.MINING || state == MinerState.STARTING) return
             state = MinerState.STARTING
@@ -200,6 +207,7 @@ class MiningService : Service() {
                     threads = usedThreads,
                     lightMode = lightMode,
                     cacheDir = cacheDir,
+                    tlsFingerprintHex = tlsPin,
                 )
                 if (error.isNotEmpty()) {
                     state = MinerState.ERROR
@@ -504,6 +512,7 @@ class MiningService : Service() {
         const val EXTRA_POOL_URL = "pool_url"
         const val EXTRA_WALLET = "wallet"
         const val EXTRA_WORKER = "worker"
+        const val EXTRA_TLS_PIN = "tls_pin"
         const val EXTRA_THREADS = "threads"
         const val EXTRA_LIGHT_MODE = "light_mode"
         const val EXTRA_STOP_BELOW_20 = "stop_below_20"

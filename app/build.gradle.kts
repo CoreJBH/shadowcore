@@ -39,8 +39,8 @@ android {
         applicationId = "com.corejbh.shadowcore"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         // RandomX is exercised on 64-bit ARM only in Phase 1.
         ndk {
@@ -52,8 +52,8 @@ android {
         resourceConfigurations += listOf("en")
 
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
-        buildConfigField("String", "MINER_ABI", "\"v2\"")
-        buildConfigField("int", "MINER_ABI_VERSION", "2")
+        buildConfigField("String", "MINER_ABI", "\"v3\"")
+        buildConfigField("int", "MINER_ABI_VERSION", "3")
     }
 
     signingConfigs {

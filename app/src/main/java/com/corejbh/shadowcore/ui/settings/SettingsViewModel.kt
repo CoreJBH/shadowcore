@@ -6,8 +6,12 @@ import com.corejbh.shadowcore.BuildConfig
 import com.corejbh.shadowcore.core.AppGraph
 import com.corejbh.shadowcore.data.settings.AppSettings
 import com.corejbh.shadowcore.model.RandomXMode
+import com.corejbh.shadowcore.model.PoolHost
 import com.corejbh.shadowcore.model.TransportKind
 import com.corejbh.shadowcore.model.VaultKey
+import com.corejbh.shadowcore.security.PoolCertificate
+import com.corejbh.shadowcore.security.PoolCertificateProbe
+import com.corejbh.shadowcore.ui.mine.PoolPinState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +25,10 @@ data class SettingsUiState(
     val poolPasswordSet: Boolean = false,
     val workerIdSet: Boolean = false,
     val pinStored: Boolean = false,
+    /** A pool pin digest is in the vault (never the value). */
+    val poolPinStored: Boolean = false,
+    /** The pool certificate fetch dialog and its one-shot result. */
+    val certFetch: CertFetchState = CertFetchState(),
     val logs: List<String> = emptyList(),
     val notice: String? = null,
     val cores: Int = 8,
@@ -33,7 +41,25 @@ data class SettingsUiState(
     val payoutWallet: String get() = com.corejbh.shadowcore.wallet.WalletLinks.poolWallet(settings, walletPrimary)
 
     val payoutMode: String get() = com.corejbh.shadowcore.wallet.WalletLinks.poolWalletMode(settings, walletPrimary)
+
+    val poolPinState: PoolPinState
+        get() = PoolPinState.of(
+            poolTls = settings.poolTls,
+            pinEnabled = settings.poolPinEnabled,
+            pinStored = poolPinStored,
+            pinHost = settings.poolPinHost,
+            poolHost = settings.poolHost,
+            engineTls = null,
+        )
 }
+
+/** The certificate fetch dialog's state: it shows, never silently saves. */
+data class CertFetchState(
+    val open: Boolean = false,
+    val loading: Boolean = false,
+    val certificate: PoolCertificate? = null,
+    val error: String? = null,
+)
 
 class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
@@ -64,11 +90,13 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
             val password = graph.vault.getText(VaultKey.POOL_PASSWORD)
             val worker = graph.vault.getText(VaultKey.WORKER_ID)
             val pin = graph.vault.getText(VaultKey.NODE_TLS_PIN)
+            val poolPin = graph.vault.getText(VaultKey.POOL_TLS_PIN)
             _state.update {
                 it.copy(
                     poolPasswordSet = password != null,
                     workerIdSet = worker != null,
                     pinStored = pin != null,
+                    poolPinStored = poolPin != null,
                 )
             }
         }
@@ -185,15 +213,103 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) { graph.settingsRepository.setAllowInsecureStratum(allowed) }
     }
 
-    fun setPinning(enabled: Boolean, pin: String) {
+    fun setNodePinEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { graph.settingsRepository.setNodePinEnabled(enabled) }
+    }
+
+    /**
+     * The NODE tab pin is an SPKI base64 pin (OkHttp). It is stored in the vault
+     * only; a blank value clears both the digest and the switch.
+     */
+    fun saveNodePin(pin: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            graph.settingsRepository.setPinning(enabled, pin)
+            val clean = pin.trim()
             try {
-                if (pin.isBlank()) graph.vault.remove(VaultKey.NODE_TLS_PIN)
-                else graph.vault.putText(VaultKey.NODE_TLS_PIN, pin)
+                if (clean.isEmpty()) {
+                    graph.vault.remove(VaultKey.NODE_TLS_PIN)
+                    graph.settingsRepository.setNodePinEnabled(false)
+                } else {
+                    graph.vault.putText(VaultKey.NODE_TLS_PIN, clean)
+                    graph.settingsRepository.setNodePinEnabled(true)
+                }
             } catch (error: IllegalStateException) {
                 _state.update { it.copy(notice = error.message ?: "The vault is unavailable.") }
             }
+            refreshVault()
+        }
+    }
+
+    // ---- pool certificate pin ------------------------------------------------
+
+    fun openPoolCertificateFetch() = _state.update {
+        it.copy(certFetch = CertFetchState(open = true))
+    }
+
+    fun closePoolCertificateFetch() = _state.update { it.copy(certFetch = CertFetchState()) }
+
+    fun fetchPoolCertificate() {
+        val settings = _state.value.settings
+        _state.update { it.copy(certFetch = it.certFetch.copy(loading = true, error = null, certificate = null)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = PoolCertificateProbe.fetch(settings.poolHost, settings.poolPort)
+            _state.update { current ->
+                current.copy(
+                    certFetch = result.fold(
+                        onSuccess = { cert -> current.certFetch.copy(loading = false, certificate = cert, error = null) },
+                        onFailure = { error ->
+                            current.certFetch.copy(
+                                loading = false,
+                                certificate = null,
+                                error = error.message ?: "the fetch failed",
+                            )
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Saves the digest the dialog showed, and remembers which host it belongs to.
+     * A typed base64 SPKI pin is refused with the reason instead of being
+     * converted: the engine compares the certificate's own SHA-256.
+     */
+    fun savePoolPin(pin: String, host: String) {
+        val target = host.trim()
+        val hex = PoolCertificateProbe.normalizePinHex(pin)
+        if (hex == null) {
+            _state.update {
+                it.copy(
+                    notice = if (PoolCertificateProbe.isSpkiPin(pin)) {
+                        PoolCertificateProbe.SPKI_REJECTION
+                    } else {
+                        "A pool pin must be the certificate's SHA-256: 64 hex characters."
+                    },
+                )
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val written = runCatching { graph.vault.putText(VaultKey.POOL_TLS_PIN, hex) }.isSuccess
+            if (!written) {
+                _state.update { it.copy(notice = "The vault is unavailable, so the pin was not saved.") }
+                return@launch
+            }
+            graph.settingsRepository.setPoolPin(true, target)
+            _state.update {
+                it.copy(
+                    certFetch = CertFetchState(),
+                    notice = "Pool pin saved for ${PoolHost.normalize(target)}.",
+                )
+            }
+            refreshVault()
+        }
+    }
+
+    fun clearPoolPin() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { graph.vault.remove(VaultKey.POOL_TLS_PIN) }
+            graph.settingsRepository.setPoolPin(false, "")
             refreshVault()
         }
     }

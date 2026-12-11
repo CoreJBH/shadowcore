@@ -70,7 +70,7 @@ fun SettingsScreen(graph: AppGraph) {
     var worker by remember(settings.workerId) { mutableStateOf(settings.workerId) }
     var wallet by remember(settings.walletAddress) { mutableStateOf(settings.walletAddress) }
     var password by remember { mutableStateOf("") }
-    var pin by remember(settings.pinSha256) { mutableStateOf(settings.pinSha256) }
+    var pin by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxWidth()) {
         AppHeader(chipText = "NO TELEMETRY", chipTone = ChipTone.Green, action = null)
@@ -126,8 +126,8 @@ fun SettingsScreen(graph: AppGraph) {
                         ScTextField(torPort, { torPort = it }, "9050", keyboardType = KeyboardType.Number)
                     }
                 }
-                SettingRow("TLS CERT PIN", subtitle = if (state.pinStored) "pin stored in the vault" else "off by default") {
-                    ScToggle(checked = settings.pinEnabled, onCheckedChange = { viewModel.setPinning(it, pin) })
+                SettingRow("TLS CERT PIN", subtitle = if (state.pinStored) "pin stored in the vault" else "no pin in the vault") {
+                    ScToggle(checked = settings.pinEnabled, onCheckedChange = viewModel::setNodePinEnabled)
                 }
                 ScTextField(pin, { pin = it }, "sha256 SPKI pin\u2026", height = 30.dp)
                 Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
@@ -137,7 +137,8 @@ fun SettingsScreen(graph: AppGraph) {
                         height = 20.dp,
                         fontSize = 6.8f,
                         modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
-                            viewModel.setPinning(settings.pinEnabled, pin.trim())
+                            viewModel.saveNodePin(pin)
+                            pin = ""
                         },
                     )
                 }
@@ -170,7 +171,8 @@ fun SettingsScreen(graph: AppGraph) {
                 SettingRow("POOL TLS", subtitle = "stratum+ssl; plaintext is refused unless allowed") {
                     ScToggle(checked = settings.poolTls, onCheckedChange = { viewModel.setPool(poolHost.trim(), poolPort.toIntOrNull() ?: 3333, it) })
                 }
-                SettingRow("ALLOW INSECURE STRATUM", subtitle = "shows a NO TLS chip for the whole session") {
+                PoolCertPinBlock(state, viewModel)
+                SettingRow("ALLOW INSECURE STRATUM", subtitle = "plaintext stratum has no certificate to pin") {
                     ScToggle(checked = settings.allowInsecureStratum, onCheckedChange = viewModel::setAllowInsecureStratum)
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
@@ -354,4 +356,6 @@ fun SettingsScreen(graph: AppGraph) {
             LabelText("BUILT FOR MONERO \u00B7 0.6000 XMR TAIL EMISSION", color = Color(0xFF3F4655), size = 6.8f)
         }
     }
+
+    FetchPoolCertificateDialog(state, viewModel)
 }

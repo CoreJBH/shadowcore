@@ -15,3 +15,9 @@ keystore/
 keystore.properties
 tools/__pycache__/
 .kotlin/
+
+# Native build inputs and outputs (sources fetched by native/*.sh)
+native/src/
+native/deps/
+native/logs/
+native/out/

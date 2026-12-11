@@ -45,7 +45,9 @@
 #include "backend/common/interfaces/IBackend.h"
 #include "base/api/interfaces/IApiRequest.h"
 #include "base/crypto/Algorithm.h"
+#include "base/io/log/Log.h"
 #include "base/kernel/Process.h"
+#include "base/kernel/interfaces/ILogBackend.h"
 #include "base/net/stratum/Job.h"
 #include "base/tools/String.h"
 #include "core/Controller.h"
@@ -77,6 +79,20 @@ enum ExecMemMode : int32_t {
     EXECMEM_BLOCKED = 2    /* no executable anonymous memory at all */
 };
 
+/*
+ * The pool's TLS identity for this session, as reported to Kotlin. The engine
+ * verifies the certificate against "tls-fingerprint" before it sends a login, so
+ * VERIFIED means a pinned handshake really completed and MISMATCH means the
+ * certificate differed and the connection was dropped.
+ */
+enum TlsStatus : int32_t {
+    TLS_OFF        = 0,
+    TLS_UNVERIFIED = 1,
+    TLS_VERIFIED   = 2,
+    TLS_MISMATCH   = 3,
+    TLS_FAILED     = 4
+};
+
 /* ---- snapshot published by the sampler, read by JNI ---------------------- */
 
 struct StatsSnapshot {
@@ -97,6 +113,7 @@ struct StatsSnapshot {
     double   hs10;
     double   hs60;
     double   hs900;
+    int32_t  tls;                 /* TlsStatus */
     char     pool[128];
     char     algo[32];
 };
@@ -165,9 +182,56 @@ struct Engine
     std::string             lastError;
     std::string             poolUrl;
     uint64_t                startedAtMs = 0;
+
+    /* The pool's TLS pin as configured for this session (64 hex, or empty).
+     * Written under mutex in nativeStart before the loop thread exists. */
+    std::string             tlsPin;
+    bool                    tlsEnabled = false;
 };
 
 Engine g_engine;
+
+/*
+ * TLS verdicts that only the log knows about. XMRig's Client::Tls closes the
+ * connection on a fingerprint mismatch and then reconnects with a delay, without
+ * exposing the reason through /2/summary; the error line is the only signal. The
+ * watcher sets these once per start and the snapshot reports them until the next
+ * session, so the UI can say "blocked" instead of "connecting" forever.
+ */
+std::atomic<bool> g_tlsMismatch{false};
+std::atomic<bool> g_tlsFailed{false};
+
+class TlsLogWatch : public xmrig::ILogBackend
+{
+public:
+    void print(uint64_t, int, const char *line, size_t, size_t, bool) override
+    {
+        if (line == nullptr) {
+            return;
+        }
+
+        /* "[host:port] Failed to verify server certificate fingerprint" */
+        if (std::strstr(line, "certificate fingerprint") != nullptr) {
+            g_tlsMismatch.store(true, std::memory_order_release);
+        }
+        else if (std::strstr(line, "Failed to get server certificate") != nullptr) {
+            g_tlsFailed.store(true, std::memory_order_release);
+        }
+    }
+};
+
+/* Log::destroy() only runs in the CLI app, so one backend lives for the process. */
+bool g_tlsLogWatchAdded = false;
+
+void ensureTlsLogWatch()
+{
+    if (g_tlsLogWatchAdded) {
+        return;
+    }
+
+    xmrig::Log::add(new TlsLogWatch());
+    g_tlsLogWatchAdded = true;
+}
 
 uint64_t nowMs()
 {
@@ -282,6 +346,31 @@ private:
     bool                m_accepted = false;
 };
 
+/*
+ * The verdict the UI reads. A live TLS session with a configured pin is VERIFIED
+ * because XMRig only reaches login() after its fingerprint check passed; without
+ * a pin a live session is UNVERIFIED, which is exactly what it is.
+ */
+int32_t tlsVerdict(bool tlsUp)
+{
+    if (!g_engine.tlsEnabled) {
+        return TLS_OFF;
+    }
+
+    if (!tlsUp) {
+        if (g_tlsMismatch.load(std::memory_order_acquire)) {
+            return TLS_MISMATCH;
+        }
+        if (g_tlsFailed.load(std::memory_order_acquire)) {
+            return TLS_FAILED;
+        }
+
+        return TLS_UNVERIFIED;
+    }
+
+    return g_engine.tlsPin.empty() ? TLS_UNVERIFIED : TLS_VERIFIED;
+}
+
 void fillSnapshot(StatsSnapshot &s)
 {
     std::memset(&s, 0, sizeof(s));
@@ -290,6 +379,7 @@ void fillSnapshot(StatsSnapshot &s)
     s.state     = g_engine.state.load(std::memory_order_relaxed);
     s.jit       = g_engine.jit.load(std::memory_order_relaxed);
     s.execmem   = g_engine.execmem.load(std::memory_order_relaxed);
+    s.tls       = tlsVerdict(false);
     s.uptimeSec = g_engine.startedAtMs
         ? (nowMs() - g_engine.startedAtMs) / 1000
         : 0;
@@ -334,6 +424,9 @@ void fillSnapshot(StatsSnapshot &s)
         if (c.HasMember("pool") && c["pool"].IsString()) {
             std::snprintf(s.pool, sizeof(s.pool), "%s", c["pool"].GetString());
         }
+        /* A live TLS session reports its version; null means no handshake yet. */
+        const bool tlsUp = c.HasMember("tls") && c["tls"].IsString();
+        s.tls = tlsVerdict(tlsUp);
     }
 
     if (miner) {
@@ -374,9 +467,14 @@ void samplerLoop()
  * `endpoint` is already normalised by parsePoolUrl(): a bare "host:port" with
  * TLS named separately, never a scheme. Writing the scheme here as well as
  * "tls" would leave two sources of truth for the same decision.
+ *
+ * `tlsPin` is the pool's DER SHA-256 as 64 hex, or empty. XMRig compares it
+ * itself and closes the connection before login on a mismatch, so the pin never
+ * becomes an app-side courtesy check.
  */
 bool buildConfig(std::string &out, const shadowcore::PoolEndpoint &endpoint,
-                 const std::string &user, int threads, bool lightMode)
+                 const std::string &user, int threads, bool lightMode,
+                 const std::string &tlsPin)
 {
     using namespace rapidjson;
 
@@ -435,6 +533,9 @@ bool buildConfig(std::string &out, const shadowcore::PoolEndpoint &endpoint,
     pool.AddMember("pass", "x", a);
     pool.AddMember("keepalive", true, a);
     pool.AddMember("tls", endpoint.tls, a);
+    if (endpoint.tls && !tlsPin.empty()) {
+        pool.AddMember("tls-fingerprint", Value(tlsPin.c_str(), a), a);
+    }
     pools.PushBack(pool, a);
     doc.AddMember("pools", pools, a);
 
@@ -538,6 +639,7 @@ void loopThreadMain(std::string configPath)
     empty.state   = STATE_STOPPED;
     empty.jit     = g_engine.jit.load();
     empty.execmem = g_engine.execmem.load();
+    empty.tls     = tlsVerdict(false);
     publish(empty);
 
     LOGI("miner stopped");
@@ -551,7 +653,7 @@ extern "C" {
 JNIEXPORT jstring JNICALL
 Java_com_corejbh_shadowcore_miner_NativeMiner_nativeVersion(JNIEnv *env, jobject)
 {
-    return env->NewStringUTF("XMRig 6.27.0 / RandomX (arm64-v8a)");
+    return env->NewStringUTF("XMRig 6.27.0 / RandomX (arm64-v8a) \u00B7 ABI 3");
 }
 
 JNIEXPORT jint JNICALL
@@ -564,7 +666,8 @@ JNIEXPORT jstring JNICALL
 Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
                                                     jstring poolUrl, jstring wallet,
                                                     jstring worker, jint threads,
-                                                    jboolean lightMode, jstring cacheDir)
+                                                    jboolean lightMode, jstring cacheDir,
+                                                    jstring tlsFingerprintHex)
 {
     std::lock_guard<std::mutex> lock(g_engine.mutex);
 
@@ -579,6 +682,7 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
     const std::string walletStr = jstr(env, wallet);
     const std::string workerStr = jstr(env, worker);
     const std::string dir       = jstr(env, cacheDir);
+    std::string pin             = jstr(env, tlsFingerprintHex);
 
     if (rawUrl.empty() || walletStr.empty()) {
         return env->NewStringUTF("pool url and wallet are required");
@@ -595,6 +699,29 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
         g_engine.lastError = urlError;
         LOGI("pool url rejected: %s", urlError.c_str());
         return env->NewStringUTF(urlError.c_str());
+    }
+
+    /* The pin is validated here, not in the config writer: a 63-character or
+     * non-hex value would silently never match and look like a pool problem. */
+    if (!pin.empty()) {
+        if (pin.size() != 64) {
+            g_engine.lastError = "tls fingerprint must be 64 hex characters";
+            return env->NewStringUTF(g_engine.lastError.c_str());
+        }
+        for (char &c : pin) {
+            if (c >= 'A' && c <= 'F') {
+                c = static_cast<char>(c - 'A' + 'a');
+            }
+            const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) {
+                g_engine.lastError = "tls fingerprint must be 64 hex characters";
+                return env->NewStringUTF(g_engine.lastError.c_str());
+            }
+        }
+        if (!endpoint.tls) {
+            g_engine.lastError = "a TLS fingerprint needs a TLS pool";
+            return env->NewStringUTF(g_engine.lastError.c_str());
+        }
     }
 
     const int threadCount = threads > 0 ? threads : 1;
@@ -617,7 +744,7 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
 
     /* 2. config */
     std::string config;
-    if (!buildConfig(config, endpoint, user, threadCount, lightMode == JNI_TRUE)) {
+    if (!buildConfig(config, endpoint, user, threadCount, lightMode == JNI_TRUE, pin)) {
         return env->NewStringUTF("config build failed");
     }
 
@@ -638,6 +765,11 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeStart(JNIEnv *env, jobject,
     g_engine.stopRequested.store(false);
     g_engine.state.store(STATE_STARTING);
     g_engine.poolUrl = endpoint.hostAndPort;
+    g_engine.tlsPin = pin;
+    g_engine.tlsEnabled = endpoint.tls;
+    g_tlsMismatch.store(false, std::memory_order_release);
+    g_tlsFailed.store(false, std::memory_order_release);
+    ensureTlsLogWatch();
     g_engine.lastError.clear();
 
     g_engine.loopThread = std::thread(loopThreadMain, configPath);
@@ -715,12 +847,15 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeGetStatsSnapshot(JNIEnv *env
     const char *stateName = (s.state >= 0 && s.state <= STATE_ERROR)
         ? kStates[s.state] : "UNKNOWN";
 
-    char json[896];
+    static const char *kTls[] = { "OFF", "UNVERIFIED", "VERIFIED", "MISMATCH", "FAILED" };
+    const char *tlsName = (s.tls >= TLS_OFF && s.tls <= TLS_FAILED) ? kTls[s.tls] : "UNVERIFIED";
+
+    char json[960];
     std::snprintf(json, sizeof(json),
         "{\"state\":\"%s\",\"ts\":%llu,\"hashrateHs\":%.1f,\"hashrateHs60\":%.1f,\"hashrateHs15m\":%.1f,"
         "\"accepted\":%llu,\"rejected\":%llu,\"totalShares\":%llu,\"hashesTotal\":%llu,"
         "\"difficulty\":%llu,\"activeThreads\":%u,\"jitActive\":%s,\"execMemMode\":%d,"
-        "\"algo\":\"%s\",\"pool\":\"%s\",\"uptimeSec\":%llu}",
+        "\"algo\":\"%s\",\"pool\":\"%s\",\"tls\":\"%s\",\"uptimeSec\":%llu}",
         stateName,
         static_cast<unsigned long long>(s.tsMs),
         s.hs10, s.hs60, s.hs900,
@@ -734,6 +869,7 @@ Java_com_corejbh_shadowcore_miner_NativeMiner_nativeGetStatsSnapshot(JNIEnv *env
         s.execmem,
         s.algo,
         s.pool,
+        tlsName,
         static_cast<unsigned long long>(s.uptimeSec));
 
     return env->NewStringUTF(json);

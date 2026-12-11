@@ -23,4 +23,4 @@ What matters when touching `native/`:
   `07-verify.sh`, with `native/README.md` pinning versions and the shipped hash.
 
 The shipped binary is `app/src/main/jniLibs/arm64-v8a/libxmrig.so`
-(8,301,880 B, SHA-256 `0b79f4f0cf55497c5fa4f8ff5c54d3c4f850ad73fb975cbf98e0a581f970cfec`).
+(8,302,832 B, SHA-256 `f8eb87f7bbe2e82640585d13fe5e49773af8873af717a8e6e295ae32868b15c4`).

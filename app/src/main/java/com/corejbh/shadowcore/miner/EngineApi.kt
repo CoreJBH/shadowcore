@@ -8,12 +8,25 @@ import com.corejbh.shadowcore.model.EngineKind
  * delegates to libxmrig and one that runs the simulation. The service only sees
  * this surface, so the engine can be swapped without touching the state machine
  * or the snapshot writer.
+ *
+ * [start]'s [tlsFingerprintHex] is the pool's pinned certificate digest (DER
+ * SHA-256, 64 hex) or "" for no pin. ABI 3 added it; an engine older than that
+ * would not accept the extra argument, which is why the ABI number is reported
+ * on the ABOUT card.
  */
 interface EngineApi {
     val kind: EngineKind
     fun version(): String
     fun probeExecMem(): Int
-    fun start(poolUrl: String, wallet: String, worker: String, threads: Int, lightMode: Boolean, cacheDir: String): String
+    fun start(
+        poolUrl: String,
+        wallet: String,
+        worker: String,
+        threads: Int,
+        lightMode: Boolean,
+        cacheDir: String,
+        tlsFingerprintHex: String,
+    ): String
     fun stop(): Boolean
     fun isMining(): Boolean
     fun stats(): String
@@ -31,7 +44,8 @@ class NativeEngineApi : EngineApi {
         threads: Int,
         lightMode: Boolean,
         cacheDir: String,
-    ): String = NativeMiner.nativeStart(poolUrl, wallet, worker, threads, lightMode, cacheDir)
+        tlsFingerprintHex: String,
+    ): String = NativeMiner.nativeStart(poolUrl, wallet, worker, threads, lightMode, cacheDir, tlsFingerprintHex)
     override fun stop(): Boolean = NativeMiner.nativeStop()
     override fun isMining(): Boolean = NativeMiner.nativeIsMining()
     override fun stats(): String = NativeMiner.nativeGetStatsSnapshot()
@@ -49,7 +63,8 @@ class SimulationEngineApi(private val engine: SimulatedEngine = SimulatedEngine(
         threads: Int,
         lightMode: Boolean,
         cacheDir: String,
-    ): String = engine.start(poolUrl, wallet, worker, threads, lightMode, cacheDir)
+        tlsFingerprintHex: String,
+    ): String = engine.start(poolUrl, wallet, worker, threads, lightMode, cacheDir, tlsFingerprintHex)
     override fun stop(): Boolean = engine.stop()
     override fun isMining(): Boolean = engine.isMining()
     override fun stats(): String = engine.stats()

@@ -40,6 +40,7 @@ import com.corejbh.shadowcore.model.GateVerdict
 import com.corejbh.shadowcore.model.MinerState
 import com.corejbh.shadowcore.model.RandomXMode
 import com.corejbh.shadowcore.model.ExecBadge
+import com.corejbh.shadowcore.model.PoolHost
 import com.corejbh.shadowcore.ui.components.AppHeader
 import com.corejbh.shadowcore.ui.components.Chip
 import com.corejbh.shadowcore.ui.components.ChipTone
@@ -93,14 +94,25 @@ fun MineScreen(graph: AppGraph, onOpenSettings: () -> Unit) {
             chipTone = statusTone(state),
             action = HeaderAction.Settings,
             onAction = onOpenSettings,
+            extraChip = state.headerPinChip,
         )
         com.corejbh.shadowcore.ui.components.ScreenColumn {
             state.notice?.let { NoticeBand(it, onDismiss = viewModel::clearNotice) }
             HashrateHero(state, viewModel)
             EngineCard(state, viewModel)
             PoolCard(state, viewModel)
-            if (state.plaintextBlocked) {
-                NoticeBand(
+            when {
+                state.pinBlocked -> NoticeBand(
+                    "The pool presented a certificate that does not match the saved pin, so the engine dropped it. " +
+                        "START stays off until you fetch the certificate again in SETTINGS.",
+                    tone = ChipTone.Danger,
+                )
+                state.pinMissing -> NoticeBand(
+                    "This TLS pool has no pin for its host. Fetch the pool certificate in SETTINGS and save its " +
+                        "SHA-256 before starting; ALLOW INSECURE STRATUM does not bypass this.",
+                    tone = ChipTone.Amber,
+                )
+                state.plaintextBlocked -> NoticeBand(
                     "This pool address is plaintext (NO TLS). START stays off until you enable ALLOW INSECURE STRATUM in SETTINGS, or point POOL at a TLS endpoint.",
                     tone = ChipTone.Amber,
                 )
@@ -274,6 +286,13 @@ private fun PoolCard(state: MineUiState, viewModel: MineViewModel) {
                 height = 17.dp,
                 fontSize = 7f,
             )
+            Chip(
+                state.pinState.badge,
+                tone = state.pinState.tone,
+                dot = state.pinState == PoolPinState.PinMismatch || state.pinState == PoolPinState.PinnedVerified,
+                height = 17.dp,
+                fontSize = 6.6f,
+            )
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -329,6 +348,7 @@ private fun PoolCard(state: MineUiState, viewModel: MineViewModel) {
             state.snapshot.difficulty.takeIf { it > 0 }?.let { Difficulty.format(it.toString()) } ?: "\u2014",
         )
         KeyValueRow("PPLNS WINDOW", "\u2014")
+        KeyValueRow("POOL CERT", state.poolCertLabel)
         Row(
             Modifier.fillMaxWidth().height(24.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -436,7 +456,7 @@ private fun StartStop(state: MineUiState, viewModel: MineViewModel) {
     PrimaryButton(
         label = if (running) "STOP MINING" else "START MINING",
         onClick = { if (running) viewModel.stop() else viewModel.start() },
-        enabled = !busy,
+        enabled = !busy && (running || !state.startBlocked),
         destructive = running,
         leading = {
             if (running) StopIcon(Color(0xFF120800), Modifier.width(12.dp).height(12.dp))
@@ -444,4 +464,16 @@ private fun StartStop(state: MineUiState, viewModel: MineViewModel) {
         },
         modifier = Modifier.padding(top = 3.dp),
     )
+    if (!running && state.startBlocked) {
+        TinyText(
+            when {
+                state.pinBlocked -> "START OFF \u00B7 PIN MISMATCH"
+                state.pinMissing -> "START OFF \u00B7 NO PIN FOR THIS HOST"
+                else -> "START OFF \u00B7 PLAINTEXT STRATUM"
+            },
+            color = if (state.pinBlocked) Danger else Amber,
+            size = 7.4f,
+            modifier = Modifier.padding(top = 5.dp),
+        )
+    }
 }

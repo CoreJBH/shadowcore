@@ -39,6 +39,8 @@ data class NodeUiState(
     val lookupResult: RpcLookupResult? = null,
     /** True when an RPC password for this daemon is in the vault (never the value). */
     val rpcPasswordSet: Boolean = false,
+    /** True when a node TLS pin digest is in the vault. */
+    val nodePinStored: Boolean = false,
 ) {
     val presets: List<NodePreset>
         get() = listOf(
@@ -101,6 +103,12 @@ class NodeViewModel(private val graph: AppGraph) : ViewModel() {
                     com.corejbh.shadowcore.model.VaultKey.NODE_RPC_PASSWORD,
                 )
                 _state.update { it.copy(rpcPasswordSet = stored) }
+                // The digest is in the vault, not in the settings flow, so the
+                // chip follows the vault rather than pinEnabled alone.
+                val pin = runCatching {
+                    graph.vault.getText(com.corejbh.shadowcore.model.VaultKey.NODE_TLS_PIN)
+                }.getOrNull()
+                _state.update { it.copy(nodePinStored = !pin.isNullOrBlank()) }
             }
         }
         viewModelScope.launch {

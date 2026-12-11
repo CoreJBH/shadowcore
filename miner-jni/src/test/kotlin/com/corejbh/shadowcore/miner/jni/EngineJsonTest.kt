@@ -47,6 +47,28 @@ class EngineJsonTest {
         assertEquals(MinerState.CONNECTING, stats.state)
         assertNull(stats.hashrateHs)
         assertEquals(0, stats.activeThreads)
+        // No "tls" key means the engine did not report one; the UI must not
+        // read that as OFF.
+        assertNull(stats.tls)
+    }
+
+    @Test
+    fun readsTheTlsVerdictIncludingAMismatch() {
+        val pinned = EngineJson.parse(sample.replace("\"uptimeSec\"", "\"tls\":\"VERIFIED\",\"uptimeSec\""))
+        assertEquals(com.corejbh.shadowcore.model.PoolTlsStatus.VERIFIED, pinned.tls)
+
+        val blocked = EngineJson.parse(sample.replace("\"uptimeSec\"", "\"tls\":\"MISMATCH\",\"uptimeSec\""))
+        assertEquals(com.corejbh.shadowcore.model.PoolTlsStatus.MISMATCH, blocked.tls)
+
+        val plain = EngineJson.parse(sample.replace("\"uptimeSec\"", "\"tls\":\"OFF\",\"uptimeSec\""))
+        assertEquals(com.corejbh.shadowcore.model.PoolTlsStatus.OFF, plain.tls)
+    }
+
+    @Test
+    fun theSnapshotCarriesTheTlsVerdictToTheScreen() {
+        val json = sample.replace("\"uptimeSec\"", "\"tls\":\"VERIFIED\",\"uptimeSec\"")
+        val snapshot = EngineJson.toSnapshot(json)
+        assertEquals(com.corejbh.shadowcore.model.PoolTlsStatus.VERIFIED, snapshot.tls)
     }
 
     @Test
@@ -93,7 +115,7 @@ class SimulatedEngineTest {
     @Test
     fun startConnectsThenMinesAndStops() {
         val engine = SimulatedEngine()
-        assertEquals("", engine.start("stratum+tcp://p2pool.io:3333", "", "shadowcore", 2, true, "/tmp"))
+        assertEquals("", engine.start("stratum+tcp://p2pool.io:3333", "", "shadowcore", 2, true, "/tmp", ""))
         assertTrue(engine.isMining() == false)
         Thread.sleep(2_500)
         val stats = EngineJson.parse(engine.stats())
@@ -110,7 +132,7 @@ class SimulatedEngineTest {
     @Test
     fun aBadPoolUrlIsRefusedWithAMessage() {
         val engine = SimulatedEngine()
-        val error = engine.start("p2pool.io:3333", "", "x", 1, true, "/tmp")
+        val error = engine.start("p2pool.io:3333", "", "x", 1, true, "/tmp", "")
         assertTrue(error.isNotEmpty())
         assertFalse(engine.isMining())
     }

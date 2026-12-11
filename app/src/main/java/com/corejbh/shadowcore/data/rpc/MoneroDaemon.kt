@@ -33,6 +33,12 @@ class MoneroDaemon(
      * tests use).
      */
     private val credentials: suspend (AppSettings) -> Pair<String, String> = { "" to "" },
+    /**
+     * The node's pinned certificate digest, read from the vault per call. The
+     * settings only say whether pinning is on; the digest itself is a secret
+     * and left the settings file in 1.0.2.
+     */
+    private val nodePinSha256: suspend (AppSettings) -> String = { "" },
 ) {
     suspend fun getInfo(settings: AppSettings): RpcResult<ChainSnapshot> {
         val result = call(settings, "get_info")
@@ -230,10 +236,11 @@ class MoneroDaemon(
         }
     }
 
-    private fun clientFor(settings: AppSettings): OkHttpClient {
+    private suspend fun clientFor(settings: AppSettings): OkHttpClient {
         val base = transport.client(settings.transport)
-        val pin = settings.pinSha256.trim()
-        if (!settings.pinEnabled || pin.isBlank()) return base
+        if (!settings.pinEnabled) return base
+        val pin = nodePinSha256(settings).trim()
+        if (pin.isBlank()) return base
         val host = settings.nodeHost.trim()
             .removePrefix("https://")
             .removePrefix("http://")

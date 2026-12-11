@@ -6,7 +6,9 @@ import com.corejbh.shadowcore.model.MiningSnapshot
 import com.corejbh.shadowcore.model.NetworkStats
 import com.corejbh.shadowcore.model.PriceQuote
 import com.corejbh.shadowcore.model.StopReason
+import com.corejbh.shadowcore.ui.components.ChipTone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,5 +65,53 @@ class MineUiStateTest {
         assertEquals(60, state.chart.size)
         assertEquals(541.0, state.chart.first(), 0.0)
         assertEquals(600.0, state.chart.last(), 0.0)
+    }
+
+    @Test
+    fun aTlsPoolWithoutAPinDoesNotStart() {
+        val state = MineUiState(
+            settings = AppSettings(poolTls = true, poolHost = "pool.example", poolPinEnabled = false),
+            poolPinStored = false,
+        )
+        assertEquals(PoolPinState.Unpinned, state.pinState)
+        assertTrue(state.pinMissing)
+        assertTrue(state.startBlocked)
+        assertEquals("UNPINNED" to ChipTone.Amber, state.headerPinChip)
+    }
+
+    @Test
+    fun aMismatchBlocksStartEvenWithInsecureStratumAllowed() {
+        val state = MineUiState(
+            settings = AppSettings(
+                poolTls = true,
+                poolHost = "pool.example",
+                poolPinEnabled = true,
+                poolPinHost = "pool.example",
+                allowInsecureStratum = true,
+            ),
+            snapshot = MiningSnapshot(tls = com.corejbh.shadowcore.model.PoolTlsStatus.MISMATCH),
+            poolPinStored = true,
+        )
+        assertTrue(state.pinBlocked)
+        assertTrue(state.startBlocked)
+        assertEquals("MISMATCH", state.headerPinChip?.first)
+        assertEquals("ENGINE BLOCKED THE POOL", state.poolCertLabel)
+    }
+
+    @Test
+    fun aVerifiedPinnedSessionReadsPinned() {
+        val state = MineUiState(
+            settings = AppSettings(
+                poolTls = true,
+                poolHost = "pool.example",
+                poolPinEnabled = true,
+                poolPinHost = "pool.example",
+            ),
+            snapshot = MiningSnapshot(tls = com.corejbh.shadowcore.model.PoolTlsStatus.VERIFIED),
+            poolPinStored = true,
+        )
+        assertFalse(state.startBlocked)
+        assertEquals("PINNED", state.headerPinChip?.first)
+        assertEquals("SHA-256 PIN \u00B7 VERIFIED", state.poolCertLabel)
     }
 }

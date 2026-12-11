@@ -3,6 +3,7 @@ package com.corejbh.shadowcore.miner.jni
 import com.corejbh.shadowcore.model.EngineKind
 import com.corejbh.shadowcore.model.MinerState
 import com.corejbh.shadowcore.model.MiningSnapshot
+import com.corejbh.shadowcore.model.PoolTlsStatus
 import com.corejbh.shadowcore.model.PowerGateState
 import com.corejbh.shadowcore.model.StopReason
 import com.corejbh.shadowcore.model.ThermalStatus
@@ -35,6 +36,8 @@ data class EngineStats(
     val execMemMode: Int = 2,
     val algo: String = "rx/0",
     val pool: String = "",
+    /** Engine's TLS verdict (contract v3). Null when the engine did not report. */
+    val tls: PoolTlsStatus? = null,
     val uptimeSec: Long = 0,
     val lastError: String = "",
     val engine: EngineKind = EngineKind.NATIVE,
@@ -67,6 +70,7 @@ object EngineJson {
             execMemMode = root.optInt("execMemMode", previous.execMemMode).coerceIn(0, 2),
             algo = root.optString("algo", previous.algo),
             pool = root.optString("pool", previous.pool),
+            tls = PoolTlsStatus.parse(root.optString("tls").ifBlank { null }) ?: previous.tls,
             uptimeSec = root.optLong("uptimeSec", previous.uptimeSec).coerceAtLeast(0),
             lastError = lastError,
             engine = engine,
@@ -108,6 +112,7 @@ object EngineJson {
             execMemMode = stats.execMemMode,
             algo = stats.algo,
             pool = stats.pool,
+            tls = stats.tls ?: previous.tls,
             lastShareSeconds = lastShareSeconds ?: previous.lastShareSeconds,
             lastError = stats.lastError,
             updatedAtEpochMs = updatedAtEpochMs ?: previous.updatedAtEpochMs,

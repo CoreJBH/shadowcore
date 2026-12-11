@@ -11,6 +11,7 @@ import com.corejbh.shadowcore.miner.jni.PoolUrl
 import com.corejbh.shadowcore.miner.jni.PoolUrlResult
 import com.corejbh.shadowcore.model.MinerState
 import com.corejbh.shadowcore.model.MiningSnapshot
+import com.corejbh.shadowcore.model.PoolHost
 import com.corejbh.shadowcore.model.VaultKey
 import com.corejbh.shadowcore.telemetry.LocalLog
 import kotlinx.coroutines.delay
@@ -68,19 +69,50 @@ class MinerClient(
         if (current.threads < 1) {
             return Result.failure(IllegalStateException("Thread count must be at least 1."))
         }
+        // A TLS pool is only started with a pin captured for that host. The same
+        // rule is drawn on the MINE screen; enforcing it here too means an old
+        // screen state or a direct call cannot slip an unpinned TLS session past
+        // the user.
+        val tlsPin = if (current.poolTls) {
+            val stored = if (current.poolPinEnabled) vault.getText(VaultKey.POOL_TLS_PIN).orEmpty().trim() else ""
+            if (stored.isBlank()) {
+                return Result.failure(
+                    IllegalStateException(
+                        "This TLS pool has no pinned certificate. Fetch the pool certificate in SETTINGS " +
+                            "and save its SHA-256 before starting.",
+                    ),
+                )
+            }
+            if (!PoolHost.same(current.poolPinHost, current.poolHost)) {
+                return Result.failure(
+                    IllegalStateException(
+                        "The stored pin belongs to ${current.poolPinHost.ifBlank { "another host" }}. " +
+                            "Fetch the certificate for ${current.poolHost} and save that.",
+                    ),
+                )
+            }
+            stored
+        } else {
+            ""
+        }
         val worker = (vault.getText(VaultKey.WORKER_ID) ?: current.workerId).ifBlank { "shadowcore" }
         val intent = Intent(app, MiningService::class.java)
             .setAction(MiningService.ACTION_START)
             .putExtra(MiningService.EXTRA_POOL_URL, current.poolUrl)
             .putExtra(MiningService.EXTRA_WALLET, payout)
             .putExtra(MiningService.EXTRA_WORKER, worker)
+            .putExtra(MiningService.EXTRA_TLS_PIN, tlsPin)
             .putExtra(MiningService.EXTRA_THREADS, current.threads)
             .putExtra(MiningService.EXTRA_LIGHT_MODE, current.mode == com.corejbh.shadowcore.model.RandomXMode.LIGHT)
             .putExtra(MiningService.EXTRA_STOP_BELOW_20, current.stopBelow20)
             .putExtra(MiningService.EXTRA_CHARGING_ONLY, current.chargingOnly)
         return runCatching {
             ContextCompat.startForegroundService(app, intent)
-            log.info("miner", "start requested: ${current.poolUrl} threads=${current.threads}")
+            log.info(
+                "miner",
+                "start requested: ${current.poolUrl} threads=${current.threads} " +
+                    (if (tlsPin.isNotBlank()) "tls=pin" else "tls=none"),
+            )
         }
     }
 

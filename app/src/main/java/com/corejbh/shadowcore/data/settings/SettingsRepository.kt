@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +27,15 @@ import kotlinx.coroutines.plus
 import java.io.IOException
 
 /**
- * Everything that is not a secret. The vault holds the pool password, the TLS
- * pin and the worker id; this file holds node/pool endpoints, mining posture and
- * the privacy switches, none of which enable a connection on their own.
+ * Everything that is not a secret. The vault holds the pool password, both TLS
+ * pin digests (node and pool) and the worker id; this file holds node/pool
+ * endpoints, mining posture and the privacy switches, none of which enable a
+ * connection on their own.
+ *
+ * A pin digest is never kept here: [pinEnabled] and [poolPinEnabled] are the
+ * user's intent, and [poolPinHost] is the host a pool pin was captured for, so
+ * the UI can say PIN SET · OTHER HOST instead of silently reusing it. The
+ * digest itself is read from `VaultKey.NODE_TLS_PIN` / `VaultKey.POOL_TLS_PIN`.
  */
 data class AppSettings(
     val nodePresetId: String = PRESET_MONEROWORLD,
@@ -52,8 +59,12 @@ data class AppSettings(
     val priceEnabled: Boolean = true,
     val allowPublicFallback: Boolean = true,
     val allowInsecureStratum: Boolean = false,
+    /** NODE tab: pin the node's certificate (digest in the vault). */
     val pinEnabled: Boolean = false,
-    val pinSha256: String = "",
+    /** POOL card: pin the pool's certificate (digest in the vault). */
+    val poolPinEnabled: Boolean = false,
+    /** Host the pool pin was captured for; empty when none was ever stored. */
+    val poolPinHost: String = "",
     val torCircuitHops: Int = 3,
 
     /**
@@ -227,10 +238,31 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
 
     suspend fun setAllowInsecureStratum(allowed: Boolean) = update { it[Keys.INSECURE_STRATUM] = allowed }
 
-    suspend fun setPinning(enabled: Boolean, sha256: String) = update {
-        it[Keys.PIN_ENABLED] = enabled
-        it[Keys.PIN_SHA256] = sha256.trim()
+    /**
+     * Only the intent: the digest is written to the vault by the caller. A pin
+     * switch that turned on without a digest would claim a protection the client
+     * cannot apply, so the UI reads the vault before it shows the badge.
+     */
+    suspend fun setNodePinEnabled(enabled: Boolean) = update { it[Keys.PIN_ENABLED] = enabled }
+
+    /** Records the pool pin posture and the host the digest belongs to. */
+    suspend fun setPoolPin(enabled: Boolean, host: String) = update {
+        it[Keys.POOL_PIN_ENABLED] = enabled
+        it[Keys.POOL_PIN_HOST] = host.trim()
     }
+
+    suspend fun setPoolPinEnabled(enabled: Boolean) = update { it[Keys.POOL_PIN_ENABLED] = enabled }
+
+    suspend fun setPoolPinHost(host: String) = update { it[Keys.POOL_PIN_HOST] = host.trim() }
+
+    /**
+     * The digest a pre-migration build left in this file (`node.pinSha256`). It
+     * is read once, moved into the vault, and then deleted; see VaultMigration.
+     */
+    suspend fun legacyNodePin(): String =
+        runCatching { store.data.first()[Keys.LEGACY_PIN_SHA256].orEmpty() }.getOrDefault("")
+
+    suspend fun clearLegacyNodePin() = update { it.remove(Keys.LEGACY_PIN_SHA256) }
 
     private fun Preferences.toSettings(): AppSettings {
         val prefs = this
@@ -263,7 +295,8 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
             allowPublicFallback = bool(Keys.PUBLIC_FALLBACK, true),
             allowInsecureStratum = bool(Keys.INSECURE_STRATUM, false),
             pinEnabled = bool(Keys.PIN_ENABLED, false),
-            pinSha256 = prefs[Keys.PIN_SHA256].orEmpty(),
+            poolPinEnabled = bool(Keys.POOL_PIN_ENABLED, false),
+            poolPinHost = prefs[Keys.POOL_PIN_HOST].orEmpty().trim(),
             // An existing non-empty address that predates the link key was a
             // manual choice, so it stays manual after the upgrade.
             poolWalletAuto = prefs[Keys.WALLET_AUTO]
@@ -305,7 +338,11 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
         val PUBLIC_FALLBACK = booleanPreferencesKey("privacy.publicFallback")
         val INSECURE_STRATUM = booleanPreferencesKey("privacy.insecureStratum")
         val PIN_ENABLED = booleanPreferencesKey("node.pinEnabled")
-        val PIN_SHA256 = stringPreferencesKey("node.pinSha256")
+        val POOL_PIN_ENABLED = booleanPreferencesKey("pool.pinEnabled")
+        val POOL_PIN_HOST = stringPreferencesKey("pool.pinHost")
+
+        /** Pre-1.0.2 copy of the node pin digest; emptied by VaultMigration. */
+        val LEGACY_PIN_SHA256 = stringPreferencesKey("node.pinSha256")
         val WALLET_AUTO = booleanPreferencesKey("pool.walletAuto")
         val WALLET_NODE_FOLLOW = booleanPreferencesKey("wallet.nodeFollow")
         val WALLET_NODE_HOST = stringPreferencesKey("wallet.nodeHost")

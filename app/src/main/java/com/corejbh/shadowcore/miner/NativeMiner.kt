@@ -44,6 +44,11 @@ object NativeMiner {
         threads: Int,
         lightMode: Boolean,
         cacheDir: String,
+        /**
+         * Pool certificate digest (DER SHA-256, 64 lowercase hex) or "" for no
+         * pin. ABI 3; the engine reports its verdict as `tls` in every snapshot.
+         */
+        tlsFingerprintHex: String,
     ): String
 
     external fun nativeStop(): Boolean

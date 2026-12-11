@@ -1,4 +1,4 @@
-# Native engine JNI interface — v2
+# Native engine JNI interface — v3
 
 Owner of the engine: `@jeonbyeongheon3` (XMRig 6.27.0, `arm64-v8a`, NDK r30).
 Consumer: the app, through `com.corejbh.shadowcore.miner.NativeMiner`.
@@ -26,6 +26,7 @@ object NativeMiner {
     external fun nativeStart(
         poolUrl: String, wallet: String, worker: String,
         threads: Int, lightMode: Boolean, cacheDir: String,
+        tlsFingerprintHex: String,               // ABI 3: pool pin, 64 hex or ""
     ): String                                       // "" = success, else error text
     external fun nativeStop(): Boolean
     external fun nativeIsMining(): Boolean
@@ -189,14 +190,33 @@ that also removes the TLS switch from SETTINGS.
 
 ## 10. Pool TLS authentication
 
-`WITH_TLS=ON` buys encryption, not authentication. XMRig's stratum client does not verify
-the certificate chain: `Client::Tls::verify()` compares the server certificate's SHA-256
-with the pool's `tls-fingerprint` key and accepts **any** certificate when that key is
-absent. The seven-argument `nativeStart` has no fingerprint parameter and the bridge
-writes no such key, so in M0 a TLS pool is encrypted but unauthenticated. `SSL_CERT_FILE`
-is inert here — the engine never loads an OpenSSL default verify path. Pinning (TOFU on
-first connect, or a pin written beside the generated config) is the next engine change;
-`docs/security.md` states the limit until then.
+`WITH_TLS=ON` buys encryption; authentication comes from the pin. XMRig's stratum client
+does not verify the certificate chain, so `Client::Tls::verify()` is the whole trust
+decision: it compares the server certificate's SHA-256 (DER, 64 hex) with the pool's
+`tls-fingerprint` key, and with that key present it closes the connection **before login**
+when the digest differs.
+
+ABI 3 is the channel for that key. The eighth argument of `nativeStart` is the pin: 64 hex
+characters or empty. The bridge lowercases and validates it (anything else is refused as
+"tls fingerprint must be 64 hex characters"), refuses a pin on a non-TLS pool ("a TLS
+fingerprint needs a TLS pool"), and writes `"tls-fingerprint"` into the generated pool
+object next to `"tls": true`. The Kotlin side (`security/PoolCertificate.kt`) fetches the
+same digest from a one-shot TLS handshake so the user never has to compute it.
+
+The app refuses to start a TLS pool without a pin for that host, and `ALLOW INSECURE
+STRATUM` only ever applies to a plaintext pool: it neither downgrades TLS nor bypasses a
+pin. A pin typed as an SPKI base64 digest is rejected rather than converted, because the
+engine hashes the certificate, not the public key.
+
+Every snapshot carries the engine's verdict as `"tls"`:
+`OFF` (plaintext pool), `UNVERIFIED` (TLS up or connecting with no pin, or a pin the
+handshake has not proven yet), `VERIFIED` (a pinned handshake completed — the engine only
+reaches login after the digest matched), `MISMATCH` (the certificate differed and the
+connection was dropped; the reason comes from the engine's own "Failed to verify server
+certificate fingerprint" line through a log backend), `FAILED` (the handshake failed with
+no peer certificate). A snapshot without the key reads as "the engine did not report", and
+the UI then says PIN SET · NOT VERIFIED instead of claiming a verification that never
+happened — the same shape the simulated adapter produces.
 
 ## 11. Verification
 

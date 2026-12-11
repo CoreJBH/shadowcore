@@ -57,7 +57,7 @@ zipalign -c -P 16 -v 4 app-debug.apk
 ```
 
 Every LOAD segment must print `0x4000`. The APK ships the engine library
-(`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, 8,301,880 B), so both checks run for real
+(`app/src/main/jniLibs/arm64-v8a/libxmrig.so`, 8,302,832 B), so both checks run for real
 instead of reporting "nothing to check". `jniLibs.useLegacyPackaging` is `false`, which
 keeps the entry uncompressed and lets `zipalign -P 16` verify it.
 

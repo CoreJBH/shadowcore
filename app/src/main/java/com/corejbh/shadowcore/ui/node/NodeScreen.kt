@@ -161,10 +161,11 @@ private fun NodeHero(state: NodeUiState) {
                 Chip("CLEARNET HTTP", tone = ChipTone.Amber, height = 17.dp, fontSize = 7f)
             }
             Chip(
-                if (state.settings.pinEnabled && state.connected) "CERT PIN OK"
-                else if (state.settings.pinEnabled) "CERT PIN ON"
+                if (state.settings.pinEnabled && state.nodePinStored && state.connected) "CERT PIN OK"
+                else if (state.settings.pinEnabled && state.nodePinStored) "CERT PIN ON"
+                else if (state.settings.pinEnabled) "CERT PIN NO KEY"
                 else "CERT PIN OFF",
-                tone = ChipTone.Dim,
+                tone = if (state.settings.pinEnabled && !state.nodePinStored) ChipTone.Amber else ChipTone.Dim,
                 height = 17.dp,
                 fontSize = 7f,
             )

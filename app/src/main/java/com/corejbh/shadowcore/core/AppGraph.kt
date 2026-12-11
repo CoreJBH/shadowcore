@@ -11,7 +11,9 @@ import com.corejbh.shadowcore.data.rpc.XmrChainSource
 import com.corejbh.shadowcore.data.settings.SettingsRepository
 import com.corejbh.shadowcore.data.vault.KeyVault
 import com.corejbh.shadowcore.data.vault.TinkKeyVault
+import com.corejbh.shadowcore.data.vault.VaultMigration
 import com.corejbh.shadowcore.miner.MinerClient
+import com.corejbh.shadowcore.model.VaultKey
 import com.corejbh.shadowcore.security.NetworkTransport
 import com.corejbh.shadowcore.security.OkHttpTransport
 import com.corejbh.shadowcore.telemetry.LocalLog
@@ -50,9 +52,16 @@ class AppGraph(context: Context) {
     val vault: KeyVault = TinkKeyVault(appContext)
 
     private val transport: NetworkTransport = OkHttpTransport { settingsRepository.state.value }
-    private val daemon = MoneroDaemon(transport, log) { current ->
-        WalletDaemon.rpcUser(current) to WalletDaemon.rpcPassword(vault, current)
-    }
+    private val daemon = MoneroDaemon(
+        transport,
+        log,
+        credentials = { current ->
+            WalletDaemon.rpcUser(current) to WalletDaemon.rpcPassword(vault, current)
+        },
+        nodePinSha256 = { current ->
+            if (current.pinEnabled) vault.getText(VaultKey.NODE_TLS_PIN).orEmpty() else ""
+        },
+    )
 
     private val fallbackSource = XmrChainSource(transport, log)
     val chain = ChainRepository(daemon, fallbackSource, { settingsRepository.state.value }, log)
@@ -97,6 +106,9 @@ class AppGraph(context: Context) {
 
     init {
         walletLinker.start()
+        // 1.0.1 left the node pin digest in two places; the vault wins and the
+        // settings copy is deleted once the vault has it.
+        scope.launch { VaultMigration.moveLegacyNodePin(settingsRepository, vault, log) }
     }
 
     val settings get() = settingsRepository.state

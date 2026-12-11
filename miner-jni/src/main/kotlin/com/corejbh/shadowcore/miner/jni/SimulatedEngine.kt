@@ -28,6 +28,8 @@ class SimulatedEngine {
     private var threads = 4
     private var lightMode = true
     private var pool = ""
+    private var tlsEnabled = false
+    private var tlsPin = ""
     private var startedAt = 0L
     private var hashes = 0L
     private var accepted = 0L
@@ -51,6 +53,7 @@ class SimulatedEngine {
         threads: Int,
         lightMode: Boolean,
         cacheDir: String,
+        tlsFingerprintHex: String,
     ): String {
         synchronized(lock) {
             if (running) return "engine already running"
@@ -58,8 +61,19 @@ class SimulatedEngine {
                 lastError = "pool URL must be stratum+tcp:// or stratum+ssl://"
                 return lastError
             }
+            val pin = tlsFingerprintHex.trim()
+            if (!poolUrl.startsWith("stratum+ssl://") && pin.isNotEmpty()) {
+                lastError = "a TLS fingerprint needs a TLS pool"
+                return lastError
+            }
+            if (pin.isNotEmpty() && (pin.length != 64 || !pin.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' })) {
+                lastError = "tls fingerprint must be 64 hex characters"
+                return lastError
+            }
             this.threads = threads.coerceIn(1, 32)
             this.lightMode = lightMode
+            tlsEnabled = poolUrl.startsWith("stratum+ssl://")
+            tlsPin = pin.lowercase()
             pool = poolUrl.substringAfter("://")
             hashes = 0
             accepted = 0
@@ -170,10 +184,18 @@ class SimulatedEngine {
             put("execMemMode", 0)
             put("algo", "rx/0")
             put("pool", pool)
+            put("tls", tlsStatusName())
             put("uptimeSec", uptime)
             put("lastError", lastError)
         }.toString()
     }
+
+    /**
+     * The simulator cannot verify a certificate, and it says so: a TLS session
+     * here is always UNVERIFIED, never VERIFIED. A pinned pool therefore reads
+     * PIN SET · NOT VERIFIED in this mode, which is the truth.
+     */
+    private fun tlsStatusName(): String = if (tlsEnabled) "UNVERIFIED" else "OFF"
 
     private companion object {
         const val TICK_MS = 1000L

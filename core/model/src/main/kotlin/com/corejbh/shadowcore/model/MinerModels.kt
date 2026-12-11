@@ -21,6 +21,41 @@ enum class EngineKind { NATIVE, SIMULATED }
 /** The badge the JIT probe earns. `execMemMode`: 0 RWX, 1 W^X only, 2 blocked. */
 enum class ExecBadge { JIT, INTERPRETER, BLOCKED, UNKNOWN }
 
+/**
+ * What the engine itself says about the pool's TLS identity in the current
+ * session. The engine verifies the certificate against `tls-fingerprint` before
+ * it sends a login, so VERIFIED means a pinned handshake completed; MISMATCH
+ * means the presented certificate did not match the pin and the engine dropped
+ * the connection. `null` (not OFF) is "the engine did not report this", which
+ * is how an older library reads: the UI must then say PIN SET · NOT VERIFIED.
+ *
+ * OFF       pool is not TLS at all
+ * UNVERIFIED TLS is up (or still connecting) with no pin, or the pin is not yet
+ *            proven by a completed handshake
+ * VERIFIED  pinned handshake completed; the certificate matched
+ * MISMATCH  the presented certificate did not match the pin; connection dropped
+ * FAILED    the TLS handshake itself failed (no peer certificate, TLS error)
+ */
+enum class PoolTlsStatus {
+    OFF,
+    UNVERIFIED,
+    VERIFIED,
+    MISMATCH,
+    FAILED;
+
+    companion object {
+        /** Engine contract name, or null for an unknown/missing value. */
+        fun parse(raw: String?): PoolTlsStatus? = when (raw?.uppercase()) {
+            "OFF" -> OFF
+            "UNVERIFIED" -> UNVERIFIED
+            "VERIFIED" -> VERIFIED
+            "MISMATCH" -> MISMATCH
+            "FAILED" -> FAILED
+            else -> null
+        }
+    }
+}
+
 data class MinerConfig(
     val poolHost: String = DEFAULT_POOL_HOST,
     val poolPort: Int = DEFAULT_POOL_PORT,
@@ -83,6 +118,8 @@ data class MiningSnapshot(
     val execMemMode: Int = 2,
     val algo: String = "rx/0",
     val pool: String = "",
+    /** Engine's TLS verdict for this session; null when it did not report one. */
+    val tls: PoolTlsStatus? = null,
     val lastShareSeconds: Long? = null,
     val lastError: String = "",
     val stopReason: StopReason? = null,
@@ -278,6 +315,14 @@ enum class VaultKey {
     WORKER_ID,
     WALLET_SEED_REF,
 
+    /**
+     * The pool's pinned certificate digest: the DER SHA-256 of the pool
+     * certificate as 64 lowercase hex characters, which is exactly what the
+     * engine's `tls-fingerprint` compares. The host it was captured for lives in
+     * the settings (`poolPinHost`) because it is not a secret; the digest is.
+     */
+    POOL_TLS_PIN,
+
     /** Phase 2: the wallet file password, AES-256-GCM sealed by the Keystore. */
     WALLET_PASSWORD,
 
@@ -325,6 +370,26 @@ object MinerTransitions {
 
     fun timedOut(current: MinerState): MinerState? =
         if (current == MinerState.STARTING || current == MinerState.STOPPING) MinerState.ERROR else null
+}
+
+/** Host comparisons for pinning: a pin belongs to a host, not to a string. */
+object PoolHost {
+
+    /** `stratum+ssl://Pool.Example:3333` -> `pool.example`. */
+    fun normalize(raw: String): String = raw.trim()
+        .removePrefix("stratum+ssl://")
+        .removePrefix("stratum+tcp://")
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .substringBefore('/')
+        .substringBefore(':')
+        .lowercase()
+
+    /** True only when both name the same non-empty host. */
+    fun same(left: String, right: String): Boolean {
+        val host = normalize(left)
+        return host.isNotEmpty() && host == normalize(right)
+    }
 }
 
 /** Formatting that must read the same in the engine process and the UI. */

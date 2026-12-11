@@ -8,9 +8,10 @@ GPLv3 obligation that comes with linking XMRig into ShadowCore.
 | Item | Value |
 |---|---|
 | Shipped library | `app/src/main/jniLibs/arm64-v8a/libxmrig.so` |
-| Size / SHA-256 | 8,301,880 B / `0b79f4f0cf55497c5fa4f8ff5c54d3c4f850ad73fb975cbf98e0a581f970cfec` |
+| Size / SHA-256 | 8,302,832 B / `f8eb87f7bbe2e82640585d13fe5e49773af8873af717a8e6e295ae32868b15c4` |
 | Build variant | `05-slim.sh`: RandomX + Argon2 only, TLS on, 16 KB pages |
 | XMRig | v6.27.0 (`be97bc8`) + 3 patches = `4c5e285` |
+| ABI | 3 — `nativeStart` carries `tlsFingerprintHex` (pool cert pin) |
 | libuv | v1.44.2 (static) |
 | OpenSSL | 3.5.4 (static, no-shared) |
 | NDK / API / ABI | r30 (`30.0.16248370`) / android-26 / `arm64-v8a` |
@@ -29,7 +30,7 @@ commands are also in [`docs/build.md`](../docs/build.md).
 ```
 env.sh                               shared environment (PRJ = this directory)
 cmake/android-api26-toolchain.cmake  NDK toolchain wrapper (find_root_path BOTH)
-jni/xmrig_jni.cpp                    JNI bridge: the seven NativeMiner functions
+jni/xmrig_jni.cpp                    JNI bridge: the seven NativeMiner functions (ABI 3)
 jni/pool_url.h                       pool scheme -> host:port + tls (header-only)
 patches/0001-android-link-bionic-system-libs-and-build-a-libxmrig.patch
 patches/0002-core-make-the-2-summary-request-handlers-public.patch
@@ -82,13 +83,15 @@ symbols and no `/workspace` string.
 ## Engine TLS, as built
 
 `WITH_TLS=ON` links OpenSSL statically. XMRig's stratum client does **not** verify the
-certificate chain: `Client::Tls::verify()` only compares the server certificate's SHA-256
-with `tls-fingerprint` when that pool key is set, and accepts any certificate when it is
-not. The JNI bridge writes no `tls-fingerprint` (the seven-argument ABI has no channel for
-one), so a `stratum+ssl://` pool is encrypted but unauthenticated in this build. Setting
-`SSL_CERT_FILE` changes nothing — no OpenSSL default verify path is ever loaded. Pinning
-(TOFU or a pin field written into the config) is the next engine change; see
-`docs/security.md` in the repository root.
+certificate chain: `Client::Tls::verify()` compares the server certificate's DER SHA-256
+with the pool's `tls-fingerprint` key, and accepts any certificate when that key is absent.
+ABI 3 (v1.0.2) adds the eighth `nativeStart` argument for that key: the bridge validates
+64 hex characters, refuses a pin on a plaintext pool, and writes `"tls-fingerprint"` into
+the generated config, so a pinned `stratum+ssl://` pool is authenticated as well as
+encrypted. The snapshot reports `"tls"` as `OFF`, `UNVERIFIED`, `VERIFIED`, `MISMATCH` or
+`FAILED`; a mismatch is detected from the engine's own "Failed to verify server certificate
+fingerprint" line through a small `ILogBackend`. Setting `SSL_CERT_FILE` still changes
+nothing — no OpenSSL default verify path is ever loaded, and the pin is the trust anchor.
 
 ## License
 
