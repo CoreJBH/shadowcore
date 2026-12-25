@@ -199,6 +199,14 @@ class WalletEngine(
 
     sealed interface SendResult {
         data class Sent(val txid: String, val feeAtomic: Long) : SendResult
+
+        /**
+         * The commit did not report success, but the payment may be out: the
+         * connection broke, or only some of its transactions were accepted.
+         * Paying again before checking [txid] could pay twice.
+         */
+        data class Unconfirmed(val txid: String, val feeAtomic: Long, val message: String?) : SendResult
+
         data class Failed(val failure: Failure, val message: String?) : SendResult
     }
 
@@ -564,24 +572,60 @@ class WalletEngine(
                 Status.of(backend.pendingStatus(handle)) != Status.OK ->
                     SendResult.Failed(Failure.TRANSACTION_FAILED, backend.pendingError(handle))
 
-                !backend.pendingCommit(handle) ->
-                    SendResult.Failed(
-                        Failure.TRANSACTION_FAILED,
-                        backend.pendingError(handle) ?: "The engine refused to commit the payment.",
-                    )
-
-                else -> {
-                    val txid = backend.pendingTxid(handle).orEmpty()
-                    if (txid.isBlank()) {
-                        SendResult.Failed(Failure.TRANSACTION_FAILED, "The engine committed without a txid.")
-                    } else {
-                        SendResult.Sent(txid, send.feeAtomic)
-                    }
-                }
+                else -> broadcast(send, handle)
             }
         } finally {
             backend.disposeTransaction(live.wallet, handle)
         }
+    }
+
+    /**
+     * Commits a pending payment and says what is known about it afterwards.
+     *
+     * The txid is read before the commit, never after a successful one: wallet2
+     * takes each transaction off the pending list as the daemon accepts it, so
+     * once everything went out the list, and the txid built from it, is empty.
+     * A payment without a txid is not sent at all, because nobody could look it
+     * up later.
+     */
+    private fun broadcast(send: PreparedSend, handle: Long): SendResult {
+        val before = txids(backend.pendingTxid(handle))
+        if (before.isEmpty()) {
+            return SendResult.Failed(
+                Failure.TRANSACTION_FAILED,
+                "The engine gave this payment no txid, so it was not sent.",
+            )
+        }
+        val all = before.joinToString(TXID_SEPARATOR)
+        if (backend.pendingCommit(handle)) return SendResult.Sent(all, send.feeAtomic)
+
+        // On a failure the transactions that did not go out are still pending.
+        val message = backend.pendingError(handle)
+        val left = txids(backend.pendingTxid(handle)).toSet()
+        val delivered = if (left.isEmpty()) 0 else before.count { it !in left }
+        return when {
+            delivered > 0 -> SendResult.Unconfirmed(
+                all,
+                send.feeAtomic,
+                "Only $delivered of ${before.size} parts of this payment were accepted by the node.",
+            )
+            refusedByDaemon(message) -> SendResult.Failed(Failure.TRANSACTION_FAILED, message)
+            else -> SendResult.Unconfirmed(all, send.feeAtomic, message)
+        }
+    }
+
+    private fun txids(joined: String?): List<String> =
+        joined.orEmpty().split(TXID_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * True only for the two answers in which the daemon itself said no. A lost
+     * connection is not one of them: the daemon may have taken the payment and
+     * only its reply went missing. The texts are wallet2's, from
+     * `PendingTransactionImpl::commit`.
+     */
+    private fun refusedByDaemon(message: String?): Boolean {
+        val text = message?.lowercase() ?: return false
+        return "rejected by daemon" in text || "daemon is busy" in text
     }
 
     /** Releases a quote the user backed out of. */
@@ -614,6 +658,9 @@ class WalletEngine(
         const val CHECKPOINT_INTERVAL_MS = 45_000L
         const val QUOTE_TTL_MS = 10 * 60_000L
         const val MAX_PREPARED = 2
+
+        /** How `PendingTransaction_txid` joins several ids; the JNI passes this separator. */
+        private const val TXID_SEPARATOR = ","
         val WALLET_FILE_SUFFIXES = listOf(".keys", ".cache", ".address.txt", ".keys.bak")
     }
 }

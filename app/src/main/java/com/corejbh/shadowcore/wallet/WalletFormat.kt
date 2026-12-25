@@ -70,6 +70,10 @@ object WalletFormat {
         TxStage.UNLOCKED -> "UNLOCKED"
     }
 
+    /** The state column of a journal row. */
+    fun stage(record: TxRecord, chainHeight: Long): String =
+        if (record.unconfirmed) "NOT CONFIRMED" else stage(record.stage(chainHeight))
+
     fun priorityLabel(priority: WalletEngine.Priority): String = when (priority) {
         WalletEngine.Priority.LOW -> "Slow"
         WalletEngine.Priority.HIGH -> "Fast"

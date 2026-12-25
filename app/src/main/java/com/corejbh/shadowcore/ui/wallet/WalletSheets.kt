@@ -521,19 +521,28 @@ private fun SendReview(state: WalletUiState, viewModel: WalletViewModel) {
 
 @Composable
 private fun SendDone(state: WalletUiState, viewModel: WalletViewModel) {
-    WalletDialog("PAYMENT SENT", viewModel::closeSend) {
+    val unconfirmed = state.sentUnconfirmed
+    WalletDialog(if (unconfirmed) "PAYMENT NOT CONFIRMED" else "PAYMENT SENT", viewModel::closeSend) {
         Text(
-            "Broadcast",
-            style = ScType.body(12f, GreenText),
+            if (unconfirmed) "This payment may have been sent. Do not pay again yet." else "Broadcast",
+            style = ScType.body(12f, if (unconfirmed) Danger else GreenText),
         )
+        state.sentDetail?.takeIf { unconfirmed && it.isNotBlank() }?.let {
+            Text(it, style = ScType.body(9.4f, Color(0xFF9AA4B6)), modifier = Modifier.padding(top = 6.dp))
+        }
         Text(
-            state.sentTxid.orEmpty(),
+            state.sentTxid.orEmpty().replace(",", "\n"),
             style = ScType.mono(9.6f, TextSoft, FontWeight.Normal),
             modifier = Modifier.padding(top = 8.dp),
         )
         SheetNote(
-            "The transaction is in the pool. The engine build does not export transfer status, so " +
-                "the ACTIVITY row counts confirmations from the wallet height it was signed at.",
+            if (unconfirmed) {
+                "The node did not confirm that it took the payment, and it may have. Wait some minutes and " +
+                    "look the transaction up before you send again. It is kept in ACTIVITY."
+            } else {
+                "The transaction is in the pool. The engine build does not export transfer status, so " +
+                    "the ACTIVITY row counts confirmations from the wallet height it was signed at."
+            },
         )
         PrimaryAction("DONE", WalletGlyph.Receive, modifier = Modifier.padding(top = 12.dp)) {
             viewModel.closeSend()
@@ -784,7 +793,7 @@ internal fun ActivitySheet(state: WalletUiState, viewModel: WalletViewModel) {
                         style = ScType.mono(10.4f, if (sent) OrangeText else GreenText, FontWeight.Medium),
                     )
                     TinyText(
-                        WalletFormat.stage(record.stage(state.wallet.snapshot.height)),
+                        WalletFormat.stage(record, state.wallet.snapshot.height),
                         color = if (record.stage(state.wallet.snapshot.height) == com.corejbh.shadowcore.wallet.TxStage.UNLOCKED) GreenText else Color(0xFF8A93A6),
                         size = 7.6f,
                     )

@@ -94,6 +94,10 @@ class WalletRepository(
 
     sealed interface SendOutcome {
         data class Ok(val txid: String, val feeAtomic: Long, val journal: List<TxRecord>) : SendOutcome
+
+        /** The payment may have been sent. It is in the journal so its txid can be looked up. */
+        data class Unconfirmed(val txid: String, val message: String?, val journal: List<TxRecord>) : SendOutcome
+
         data class Failed(val message: String) : SendOutcome
     }
 
@@ -522,25 +526,40 @@ class WalletRepository(
         val result = engine.commit(prepared)
         when (result) {
             is WalletEngine.SendResult.Sent -> {
-                val record = TxRecord(
-                    txid = result.txid,
-                    direction = TxDirection.SENT,
-                    amountAtomic = prepared.amountAtomic,
-                    feeAtomic = result.feeAtomic,
-                    createdAtEpochMs = clock(),
-                    createdHeight = engine.snapshot.value.height,
-                    counterparty = prepared.to,
-                )
-                val journal = runCatching { store.appendJournal(record) }
-                    .getOrElse { _state.value.journal + record }
-                _state.update { it.copy(journal = TxJournalCodec.trim(journal), error = null) }
+                record(prepared, result.txid, result.feeAtomic, unconfirmed = false)
                 log.info("wallet", "payment broadcast, fee ${result.feeAtomic}")
                 SendOutcome.Ok(result.txid, result.feeAtomic, _state.value.journal)
+            }
+            is WalletEngine.SendResult.Unconfirmed -> {
+                record(prepared, result.txid, result.feeAtomic, unconfirmed = true)
+                log.warn("wallet", "payment may have been sent, the daemon did not confirm it")
+                SendOutcome.Unconfirmed(result.txid, result.message, _state.value.journal)
             }
             is WalletEngine.SendResult.Failed -> SendOutcome.Failed(
                 result.message ?: "The engine refused to send the payment.",
             )
         }
+    }
+
+    private suspend fun record(
+        prepared: WalletEngine.PreparedSend,
+        txid: String,
+        feeAtomic: Long,
+        unconfirmed: Boolean,
+    ) {
+        val record = TxRecord(
+            txid = txid,
+            direction = TxDirection.SENT,
+            amountAtomic = prepared.amountAtomic,
+            feeAtomic = feeAtomic,
+            createdAtEpochMs = clock(),
+            createdHeight = engine.snapshot.value.height,
+            counterparty = prepared.to,
+            unconfirmed = unconfirmed,
+        )
+        val journal = runCatching { store.appendJournal(record) }
+            .getOrElse { _state.value.journal + record }
+        _state.update { it.copy(journal = TxJournalCodec.trim(journal), error = null) }
     }
 
     suspend fun discard(prepared: WalletEngine.PreparedSend) {

@@ -180,6 +180,27 @@ private class Harness(
     }
 
     @Test
+    fun aPaymentTheNodeNeverConfirmedStaysInTheJournalWithItsTxid() = runTest {
+        val h = harness(this, wrap = { inner ->
+            object : WalletBackend by inner {
+                override fun pendingCommit(pending: Long) = false
+                override fun pendingError(pending: Long) =
+                    "no connection to daemon. Please make sure daemon is running."
+            }
+        })
+        h.repository.create("password1", "")
+        val address = "4" + "B".repeat(94)
+        val quote = h.repository.quote(address, 420_000_000_000L, WalletEngine.Priority.MEDIUM)
+        val sent = h.repository.send((quote as WalletRepository.QuoteResult.Ok).prepared)
+
+        assertTrue(sent is WalletRepository.SendOutcome.Unconfirmed)
+        val stored = TxJournalCodec.decode(h.vault.getText(VaultKey.WALLET_JOURNAL)!!)
+        assertEquals(1, stored.size)
+        assertEquals((sent as WalletRepository.SendOutcome.Unconfirmed).txid, stored.first().txid)
+        assertTrue(stored.first().unconfirmed)
+    }
+
+    @Test
     fun aFailedQuoteLeavesNoJournalEntry() = runTest {
         val h = harness(this)
         h.repository.create("password1", "")

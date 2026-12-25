@@ -27,6 +27,11 @@ data class TxRecord(
     /** Empty when the counterparty is not known to this device (shielded). */
     val counterparty: String = "",
     val note: String = "",
+    /**
+     * The daemon never confirmed taking this payment, so it may or may not be on
+     * the chain. Its height says nothing about confirmations.
+     */
+    val unconfirmed: Boolean = false,
 ) {
     /**
      * wallet2 makes a received output spendable after 10 confirmations. The
@@ -35,7 +40,7 @@ data class TxRecord(
      * such on screen.
      */
     fun stage(chainHeight: Long): TxStage {
-        if (createdHeight <= 0L || chainHeight <= 0L) return TxStage.PENDING
+        if (unconfirmed || createdHeight <= 0L || chainHeight <= 0L) return TxStage.PENDING
         val delta = chainHeight - createdHeight
         return when {
             delta < 1L -> TxStage.PENDING
@@ -70,6 +75,7 @@ object TxJournalCodec {
                     put("height", record.createdHeight)
                     put("peer", record.counterparty)
                     put("note", record.note)
+                    if (record.unconfirmed) put("unconfirmed", true)
                 },
             )
         }
@@ -91,6 +97,7 @@ object TxJournalCodec {
                 createdHeight = item.optLong("height", 0L),
                 counterparty = item.optString("peer", ""),
                 note = item.optString("note", ""),
+                unconfirmed = item.optBoolean("unconfirmed", false),
             )
         }
     }.getOrDefault(emptyList())
