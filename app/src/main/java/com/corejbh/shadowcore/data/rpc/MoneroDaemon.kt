@@ -6,19 +6,23 @@ import com.corejbh.shadowcore.security.NetworkTransport
 import com.corejbh.shadowcore.telemetry.LocalLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Authenticator
 import okhttp3.CertificatePinner
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.security.SecureRandom
 
 /**
- * A monerod JSON-RPC client. Restricted nodes are enough for every call here:
- * get_info, headers, blocks, transactions, fee estimate and txpool backlog are
- * all in the restricted set.
+ * A monerod RPC client. Restricted nodes are enough for every call here:
+ * get_info, headers, blocks, transactions, fee estimate and pool statistics are
+ * all in the restricted set. Most are JSON-RPC methods; transactions and pool
+ * statistics only exist as paths of their own.
  *
  * Numbers that can exceed a Double (`difficulty`, `wide_difficulty`) are carried
  * as strings; money is carried as atomic units in Long, never as a Double.
@@ -49,7 +53,9 @@ class MoneroDaemon(
                 targetHeight = body.optLong("target_height", body.optLong("height", 0)),
                 difficulty = body.optString("difficulty", "0"),
                 txCount = body.optLong("tx_count", 0),
-                txPoolSizeBytes = body.optLong("tx_pool_size", 0),
+                // get_info's tx_pool_size is a number of transactions; the bytes
+                // come from getFeeAndBacklog.
+                txPoolSizeBytes = 0,
                 outgoingConnections = body.optIntOrNull("outgoing_connections_count"),
                 incomingConnections = body.optIntOrNull("incoming_connections_count"),
                 status = body.optString("status", if (body.optBoolean("synchronized", false)) "OK" else "SYNCING"),
@@ -89,38 +95,22 @@ class MoneroDaemon(
     }
 
     suspend fun getTransaction(settings: AppSettings, txid: String): RpcResult<TxInfo> {
-        val params = JSONObject().put("txs_hashes", listOf(txid)).put("decode_as_json", false)
-        val result = call(settings, "get_transactions", params)
+        val params = JSONObject().put("txs_hashes", JSONArray().put(txid)).put("decode_as_json", true)
+        val result = callPath(settings, "get_transactions", params)
         val body = result.value ?: return RpcResult.failure(result.error?.code ?: -1, result.error?.message ?: "no reply", result.rttMs)
-        val tx = body.optJSONArray("txs")?.optJSONObject(0)
+        val tx = MonerodReplies.transaction(body, txid)
             ?: return RpcResult.failure(ERROR_PARSE, "transaction not found", result.rttMs)
-        return RpcResult(
-            TxInfo(
-                txid = tx.optString("tx_hash", txid),
-                blockHeight = tx.optLong("block_height", 0),
-                feeAtomic = tx.optLong("fee", 0),
-                sizeBytes = tx.optLong("size", tx.optLong("tx_size", 0)),
-                inPool = tx.optBoolean("in_pool", false),
-                doubleSpend = tx.optBoolean("double_spend_seen", false),
-            ),
-            rttMs = result.rttMs,
-        )
+        return RpcResult(tx, rttMs = result.rttMs)
     }
 
     suspend fun getFeeAndBacklog(settings: AppSettings): RpcResult<FeeEstimate> {
         val feeResult = call(settings, "get_fee_estimate")
         val feeBody = feeResult.value
             ?: return RpcResult.failure(feeResult.error?.code ?: -1, feeResult.error?.message ?: "no reply", feeResult.rttMs)
-        val fee = feeBody.optLong("fee_per_kb", feeBody.optLong("estimated_fee_per_kb", 0))
-        val backlog = runCatching {
-            val backlogResult = call(settings, "get_txpool_backlog")
-            val array = backlogResult.value?.optJSONArray("backlog") ?: return@runCatching 0L to 0
-            var total = 0L
-            for (index in 0 until array.length()) {
-                total += array.optJSONObject(index)?.optLong("weight", 0) ?: 0
-            }
-            total to array.length()
-        }.getOrDefault(0L to 0)
+        val fee = MonerodReplies.feePerKb(feeBody)
+        val backlog = callPath(settings, "get_transaction_pool_stats").value
+            ?.let(MonerodReplies::pool)
+            ?: (0L to 0)
         return RpcResult(
             FeeEstimate(feePerKbAtomic = fee, backlogBytes = backlog.first, pendingTxs = backlog.second),
             rttMs = feeResult.rttMs,
@@ -165,45 +155,73 @@ class MoneroDaemon(
         return "$host:${settings.nodePort}"
     }
 
-    fun baseUrl(settings: AppSettings, overrideHost: String? = null): String {
+    fun baseUrl(settings: AppSettings, overrideHost: String? = null, path: String = "json_rpc"): String {
         val host = (overrideHost ?: settings.nodeHost).trim()
             .removePrefix("https://")
             .removePrefix("http://")
             .substringBefore('/')
         val scheme = if (settings.nodeTls) "https" else "http"
-        return "$scheme://$host:${settings.nodePort}/json_rpc"
+        return "$scheme://$host:${settings.nodePort}/$path"
     }
 
+    /** A JSON-RPC method: the reply is wrapped in `result`. */
     private suspend fun call(
         settings: AppSettings,
         method: String,
         params: JSONObject? = null,
         overrideHost: String? = null,
-    ): RpcResult<JSONObject> = withContext(Dispatchers.IO) {
+    ): RpcResult<JSONObject> {
         val payload = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", "0")
             .put("method", method)
             .apply { if (params != null) put("params", params) }
+        val reply = post(settings, method, baseUrl(settings, overrideHost), payload)
+        val root = reply.value ?: return reply
+        val error = root.optJSONObject("error")
+        if (error != null) {
+            val code = error.optInt("code", -1)
+            val message = error.optString("message", "RPC error")
+            log.warn("rpc", "$method error $code: $message")
+            return RpcResult.failure(code, message, reply.rttMs)
+        }
+        val result = root.optJSONObject("result")
+            ?: return RpcResult.failure(ERROR_PARSE, "empty result", reply.rttMs)
+        return RpcResult(result, rttMs = reply.rttMs)
+    }
 
+    /** A call monerod serves under its own path: the reply is not wrapped. */
+    private suspend fun callPath(
+        settings: AppSettings,
+        path: String,
+        params: JSONObject = JSONObject(),
+    ): RpcResult<JSONObject> {
+        val reply = post(settings, path, baseUrl(settings, path = path), params)
+        val root = reply.value ?: return reply
+        val status = root.optString("status", "OK")
+        if (status != "OK") {
+            log.warn("rpc", "$path status $status")
+            return RpcResult.failure(ERROR_PARSE, status, reply.rttMs)
+        }
+        return reply
+    }
+
+    private suspend fun post(
+        settings: AppSettings,
+        method: String,
+        url: String,
+        payload: JSONObject,
+    ): RpcResult<JSONObject> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url(baseUrl(settings, overrideHost))
+            .url(url)
             .post(payload.toString().toRequestBody(JSON))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
-            .apply {
-                // A monerod started with --rpc-login answers 401 to everything,
-                // including get_info, until the pair is presented.
-                val (user, password) = credentials(settings)
-                if (user.isNotEmpty() || password.isNotEmpty()) {
-                    header("Authorization", Credentials.basic(user, password))
-                }
-            }
             .build()
 
         val started = System.nanoTime()
         try {
-            clientFor(settings).newCall(request).execute().use { response ->
+            withLogin(clientFor(settings), settings).newCall(request).execute().use { response ->
                 val rtt = (System.nanoTime() - started) / 1_000_000
                 val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
@@ -213,18 +231,7 @@ class MoneroDaemon(
                 val root = runCatching { JSONObject(text) }.getOrElse {
                     return@withContext RpcResult.failure(ERROR_PARSE, "not JSON", rtt)
                 }
-                val error = root.optJSONObject("error")
-                if (error != null) {
-                    val code = error.optInt("code", -1)
-                    val message = error.optString("message", "RPC error")
-                    log.warn("rpc", "$method error $code: $message")
-                    return@withContext RpcResult.failure(code, message, rtt)
-                }
-                val result = root.optJSONObject("result")
-                if (result == null) {
-                    return@withContext RpcResult.failure(ERROR_PARSE, "empty result", rtt)
-                }
-                RpcResult(result, rttMs = rtt)
+                RpcResult(root, rttMs = rtt)
             }
         } catch (error: IOException) {
             val rtt = (System.nanoTime() - started) / 1_000_000
@@ -235,6 +242,42 @@ class MoneroDaemon(
             RpcResult.failure(ERROR_PARSE, error.message ?: "request failed", rtt)
         }
     }
+
+    /**
+     * A monerod started with `--rpc-login` answers 401 to everything, get_info
+     * included, and only takes a Digest login. The answer has to go back on the
+     * connection that carried the 401, because monerod ties its nonce to it;
+     * OkHttp's authenticator does that. Basic is used only when a server, such
+     * as a proxy in front of the node, asks for it and offers no Digest.
+     */
+    private suspend fun withLogin(client: OkHttpClient, settings: AppSettings): OkHttpClient {
+        val (user, password) = credentials(settings)
+        if (user.isEmpty() && password.isEmpty()) return client
+        val login = Authenticator { _, response ->
+            val offered = response.headers("WWW-Authenticate")
+            // One retry covers a new connection, which brings a new nonce.
+            val tries = generateSequence(response) { it.priorResponse }.count()
+            if (tries > MAX_LOGIN_TRIES) return@Authenticator null
+            val url = response.request.url
+            val value = HttpDigest.authorization(
+                challenges = offered,
+                user = user,
+                password = password,
+                method = response.request.method,
+                uri = url.encodedPath + url.encodedQuery?.let { "?$it" }.orEmpty(),
+                cnonce = clientNonce(),
+            ) ?: Credentials.basic(user, password)
+                .takeIf { tries == 1 && offered.any { it.trimStart().startsWith("Basic", ignoreCase = true) } }
+                ?: return@Authenticator null
+            response.request.newBuilder().header("Authorization", value).build()
+        }
+        return client.newBuilder().authenticator(login).build()
+    }
+
+    private fun clientNonce(): String =
+        ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private val random = SecureRandom()
 
     private suspend fun clientFor(settings: AppSettings): OkHttpClient {
         val base = transport.client(settings.transport)
@@ -268,6 +311,7 @@ class MoneroDaemon(
 
     companion object {
         private val JSON = "application/json".toMediaType()
+        private const val MAX_LOGIN_TRIES = 2
         const val ERROR_IO = -2
         const val ERROR_PARSE = -3
     }
