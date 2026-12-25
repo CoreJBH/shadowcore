@@ -561,8 +561,8 @@ class WalletViewModel(private val graph: AppGraph) : ViewModel() {
     fun useThisWalletForMining() {
         viewModelScope.launch {
             graph.settingsRepository.setPoolWalletAuto(true)
-            val primary = _state.value.wallet.addresses[0] ?: _state.value.wallet.meta?.address
-            if (!primary.isNullOrBlank()) graph.settingsRepository.linkPoolWallet(primary)
+            val primary = _state.value.wallet.payoutAddress
+            if (primary.isNotBlank()) graph.settingsRepository.linkPoolWallet(primary)
         }
     }
 

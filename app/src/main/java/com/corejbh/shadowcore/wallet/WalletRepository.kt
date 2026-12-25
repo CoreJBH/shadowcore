@@ -72,6 +72,13 @@ class WalletRepository(
     ) {
         val open: Boolean get() = phase == WalletPhase.READY
 
+        /**
+         * The address mining may pay to: empty for a simulated wallet, whose
+         * address belongs to nobody, so coins paid to it would be lost.
+         */
+        val payoutAddress: String
+            get() = if (backend == BackendKind.NATIVE) addresses[0] ?: meta?.address.orEmpty() else ""
+
         /** True until the wallet has scanned up to the daemon's tip. */
         val syncing: Boolean get() = snapshot.daemonHeight > 0L && !snapshot.synced
     }
@@ -100,6 +107,9 @@ class WalletRepository(
 
         data class Failed(val message: String) : SendOutcome
     }
+
+    /** False for the simulated engine, which holds no key to the address it shows. */
+    private val ownsKeys: Boolean get() = engine.kind == BackendKind.NATIVE
 
     private val operation = Mutex()
 
@@ -254,7 +264,7 @@ class WalletRepository(
             )
         }
         engine.startSync()
-        resolved.address.takeIf { it.isNotBlank() }?.let { address ->
+        resolved.address.takeIf { it.isNotBlank() && ownsKeys }?.let { address ->
             runCatching { onWalletAddress(address) }
         }
         log.info("wallet", "wallet opened (${engine.kind.name.lowercase()})")
@@ -381,7 +391,7 @@ class WalletRepository(
             )
         }
         engine.startSync()
-        address.takeIf { it.isNotBlank() }?.let { resolvedAddress ->
+        address.takeIf { it.isNotBlank() && ownsKeys }?.let { resolvedAddress ->
             runCatching { onWalletAddress(resolvedAddress) }
         }
         log.info("wallet", "wallet created")
