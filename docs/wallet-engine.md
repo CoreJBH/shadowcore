@@ -107,7 +107,7 @@ pointing the wallet at a different daemon does not silently reuse the NODE login
 `WalletLinks.Endpoint` carries the three, `WalletDaemon` reads them, and the password
 only ever travels `vault → OpenRequest → JNI` — it is not logged, not shown again
 after saving, and `OpenRequest.toString()` prints `<redacted>`. The NODE tab's own RPC
-client (`MoneroDaemon`) sends the same pair as HTTP Basic auth, so GET_INFO and the
+client (`MoneroDaemon`) answers monerod's HTTP Digest challenge with the same pair, so GET_INFO and the
 lookup panel work against the same `--rpc-login` node the wallet uses; a vault write is
 not a settings change, so the screen calls `WalletRepository.relink()` after saving.
 
