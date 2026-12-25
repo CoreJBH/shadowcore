@@ -54,6 +54,9 @@ and install each new release.
 | **NODE** | Remote `monerod` JSON-RPC: MoneroWorld, a LAN node or a Tor `.onion` address, chain sync, peers, block/transaction lookup, and a `PUBLIC API · PRIVACY ↓` badge when the xmrchain fallback is in use. |
 | **SETTINGS** | Pool, threads, RandomX mode, power gates, Tor, pinning, the encrypted vault and a local-only diagnostics log. |
 
+The mining engine keeps XMRig's own donation at its minimum of 1 %: about one minute
+in a hundred is mined for the XMRig developers, not for your address.
+
 The three work tabs are linked by default and each link can be broken on
 purpose: NODE's daemon and Tor setting are what WALLET syncs through, and the
 wallet's primary address is what MINE mines to. `USE WALLET ADDRESS` / `FOLLOW
