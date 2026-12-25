@@ -154,6 +154,88 @@ class WalletEngineTest {
     }
 
     @Test
+    fun theTxidIsReadBeforeTheCommitAndNeverAfterASuccess() = runTest {
+        val calls = mutableListOf<String>()
+        val inner = simulated()
+        val engine = engine(this, object : WalletBackend by inner {
+            override fun pendingTxid(pending: Long): String? {
+                calls += "txid"
+                return inner.pendingTxid(pending)
+            }
+
+            override fun pendingCommit(pending: Long): Boolean {
+                calls += "commit"
+                return inner.pendingCommit(pending)
+            }
+        })
+        engine.open(request())
+        val quote = engine.prepareSend(address, 1_000_000L) as WalletEngine.SendPreparation.Ready
+        assertTrue(engine.commit(quote.prepared) is WalletEngine.SendResult.Sent)
+        assertEquals(listOf("txid", "commit"), calls)
+        engine.close()
+    }
+
+    @Test
+    fun aPaymentWithoutATxidIsNotSent() = runTest {
+        val backend = FailingCommitBackend(simulated(), before = "", after = "", error = null)
+        assertTrue(commitWith(this, backend) is WalletEngine.SendResult.Failed)
+        assertEquals(0, backend.commits)
+    }
+
+    @Test
+    fun onlyARefusalByTheDaemonCountsAsNotSent() = runTest {
+        for (error in listOf(
+            "transaction <aa> was rejected by daemon with status: Failed",
+            "daemon is busy. Please try again later.",
+        )) {
+            val result = commitWith(this, FailingCommitBackend(simulated(), "aa", "aa", error))
+            assertTrue(error, result is WalletEngine.SendResult.Failed)
+        }
+        for (error in listOf("no connection to daemon. Please make sure daemon is running.", "unknown error", null)) {
+            val result = commitWith(this, FailingCommitBackend(simulated(), "aa", "aa", error))
+            assertTrue("$error", result is WalletEngine.SendResult.Unconfirmed)
+            assertEquals("aa", (result as WalletEngine.SendResult.Unconfirmed).txid)
+        }
+    }
+
+    @Test
+    fun aPartlyDeliveredPaymentIsNotReportedAsFailed() = runTest {
+        val backend = FailingCommitBackend(
+            simulated(), before = "aa,bb,cc", after = "bb,cc",
+            error = "transaction <bb> was rejected by daemon with status: Failed",
+        )
+        val result = commitWith(this, backend)
+        assertTrue(result is WalletEngine.SendResult.Unconfirmed)
+        assertEquals("aa,bb,cc", (result as WalletEngine.SendResult.Unconfirmed).txid)
+        assertTrue(result.message!!.contains("1 of 3"))
+    }
+
+    private suspend fun commitWith(scope: TestScope, backend: WalletBackend): WalletEngine.SendResult {
+        val engine = engine(scope, backend)
+        engine.open(request())
+        val quote = engine.prepareSend(address, 1_000_000L) as WalletEngine.SendPreparation.Ready
+        return engine.commit(quote.prepared).also { engine.close() }
+    }
+
+    /** A commit that fails the way wallet2 does: what was not delivered stays pending. */
+    private class FailingCommitBackend(
+        private val inner: SimulatedWalletBackend,
+        private val before: String,
+        private val after: String,
+        private val error: String?,
+    ) : WalletBackend by inner {
+        var commits = 0
+            private set
+
+        override fun pendingTxid(pending: Long): String = if (commits == 0) before else after
+        override fun pendingError(pending: Long): String? = error
+        override fun pendingCommit(pending: Long): Boolean {
+            commits++
+            return false
+        }
+    }
+
+    @Test
     fun aDiscardedQuoteIsDisposedOnce() = runTest {
         val counting = CountingBackend(simulated())
         val engine = engine(this, counting)

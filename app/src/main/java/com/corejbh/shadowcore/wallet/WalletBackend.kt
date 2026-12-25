@@ -423,6 +423,7 @@ class SimulatedWalletBackend(
         if (amount <= 0L) pending.error = "amount must be positive"
         if (entry.unlockedAtomic > 0L && amount + fee > entry.unlockedAtomic) pending.error = "not enough money"
         val handle = pendingHandles.incrementAndGet()
+        if (pending.error == null) pending.txid = simulatedTxid(dstAddress, amount, handle)
         pendings[handle] = pending
         // A failed pending still carries a handle, exactly like wallet2: the
         // caller reads status/error and disposes it.
@@ -435,7 +436,9 @@ class SimulatedWalletBackend(
 
     override fun pendingAmount(pending: Long): Long = pendings[pending]?.amountAtomic ?: 0L
 
-    override fun pendingTxid(pending: Long): String? = pendings[pending]?.txid
+    // Like wallet2: a built payment knows its txid, a delivered one has left the
+    // pending list and reports an empty string.
+    override fun pendingTxid(pending: Long): String? = pendings[pending]?.let { if (it.committed) "" else it.txid }
 
     override fun pendingError(pending: Long): String? = pendings[pending]?.error
 
@@ -452,7 +455,6 @@ class SimulatedWalletBackend(
                 wallet.balanceAtomic -= entry.amountAtomic + entry.feeAtomic
                 wallet.unlockedAtomic -= entry.amountAtomic + entry.feeAtomic
             }
-            entry.txid = simulatedTxid(entry.to, entry.amountAtomic, pending)
             entry.committed = true
         }
         return true

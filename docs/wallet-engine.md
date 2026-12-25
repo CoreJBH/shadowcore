@@ -55,8 +55,16 @@ but unsigned transaction:
 1. `prepareSend` → `nativeCreateTransaction` → `nativePendingStatus` →
    `nativePendingFee`, and the pending handle is **kept**;
 2. the SEND sheet shows amount + that fee + total;
-3. `commit` → `nativePendingCommit` (empty file name = broadcast now) →
-   `nativePendingTxid` → `nativeDisposeTransaction`.
+3. `commit` → `nativePendingTxid` → `nativePendingCommit` (empty file name =
+   broadcast now) → `nativeDisposeTransaction`.
+
+The txid is read **before** the commit. wallet2 takes each transaction off the
+pending list as the daemon accepts it, so after a successful commit
+`nativePendingTxid` is empty. A commit that fails is reported as a failure only
+when the daemon itself refused the payment. After a lost connection, or when only
+some of the transactions went out, the payment may be on its way: it is kept in the
+journal as not confirmed, with its txid, and the screen says to check before paying
+again.
 
 Keeping the handle is deliberate: re-creating the transaction after the user
 approves could quote (and pay) a different fee than the one shown. A quote
@@ -99,7 +107,7 @@ pointing the wallet at a different daemon does not silently reuse the NODE login
 `WalletLinks.Endpoint` carries the three, `WalletDaemon` reads them, and the password
 only ever travels `vault → OpenRequest → JNI` — it is not logged, not shown again
 after saving, and `OpenRequest.toString()` prints `<redacted>`. The NODE tab's own RPC
-client (`MoneroDaemon`) sends the same pair as HTTP Basic auth, so GET_INFO and the
+client (`MoneroDaemon`) answers monerod's HTTP Digest challenge with the same pair, so GET_INFO and the
 lookup panel work against the same `--rpc-login` node the wallet uses; a vault write is
 not a settings change, so the screen calls `WalletRepository.relink()` after saving.
 

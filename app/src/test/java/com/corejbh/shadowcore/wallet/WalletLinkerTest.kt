@@ -14,8 +14,9 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletLinkerTest {
 
-    private fun model(address: String) = WalletRepository.Model(
+    private fun model(address: String, backend: BackendKind = BackendKind.NATIVE) = WalletRepository.Model(
         addresses = if (address.isBlank()) emptyMap() else mapOf(0 to address),
+        backend = backend,
     )
 
     /** The linker runs on an unconfined test scope so emissions land at once. */
@@ -43,6 +44,18 @@ class WalletLinkerTest {
         wallet.value = model("4" + "A".repeat(94))
         advanceUntilIdle()
         assertEquals(1, writes.size)
+    }
+
+    @Test
+    fun aSimulatedWalletIsNeverPaidTo() = runTest {
+        val settings = MutableStateFlow(AppSettings(poolWalletAuto = true, walletAddress = ""))
+        val wallet = MutableStateFlow(WalletRepository.Model())
+        val writes = mutableListOf<String>()
+        linker(settings, wallet, writes)
+
+        wallet.value = model("4" + "A".repeat(94), BackendKind.SIMULATED)
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), writes)
     }
 
     @Test

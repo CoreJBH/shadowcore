@@ -114,7 +114,7 @@ All amounts are atomic XMR (1e-12). Kotlin converts with `BigDecimal`; no
 | `nativePendingStatus(pending): Int` | `PendingTransaction_status` | 0 = OK |
 | `nativePendingFee(pending): Long` | `PendingTransaction_fee` | atomic |
 | `nativePendingAmount(pending): Long` | `PendingTransaction_amount` | |
-| `nativePendingTxid(pending): String?` | `PendingTransaction_txid` | after commit |
+| `nativePendingTxid(pending): String?` | `PendingTransaction_txid` | read before commit; empty after a successful one |
 | `nativePendingError(pending): String?` | `PendingTransaction_errorString` | |
 | `nativePendingCommit(pending): Boolean` | `PendingTransaction_commit("", false)` | empty file name = broadcast now |
 | `nativeDisposeTransaction(wallet, pending)` | `MONERO_Wallet_disposeTransaction` | runs the C++ destructor; see section 4 |

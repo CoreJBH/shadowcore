@@ -72,6 +72,13 @@ class WalletRepository(
     ) {
         val open: Boolean get() = phase == WalletPhase.READY
 
+        /**
+         * The address mining may pay to: empty for a simulated wallet, whose
+         * address belongs to nobody, so coins paid to it would be lost.
+         */
+        val payoutAddress: String
+            get() = if (backend == BackendKind.NATIVE) addresses[0] ?: meta?.address.orEmpty() else ""
+
         /** True until the wallet has scanned up to the daemon's tip. */
         val syncing: Boolean get() = snapshot.daemonHeight > 0L && !snapshot.synced
     }
@@ -94,8 +101,15 @@ class WalletRepository(
 
     sealed interface SendOutcome {
         data class Ok(val txid: String, val feeAtomic: Long, val journal: List<TxRecord>) : SendOutcome
+
+        /** The payment may have been sent. It is in the journal so its txid can be looked up. */
+        data class Unconfirmed(val txid: String, val message: String?, val journal: List<TxRecord>) : SendOutcome
+
         data class Failed(val message: String) : SendOutcome
     }
+
+    /** False for the simulated engine, which holds no key to the address it shows. */
+    private val ownsKeys: Boolean get() = engine.kind == BackendKind.NATIVE
 
     private val operation = Mutex()
 
@@ -250,7 +264,7 @@ class WalletRepository(
             )
         }
         engine.startSync()
-        resolved.address.takeIf { it.isNotBlank() }?.let { address ->
+        resolved.address.takeIf { it.isNotBlank() && ownsKeys }?.let { address ->
             runCatching { onWalletAddress(address) }
         }
         log.info("wallet", "wallet opened (${engine.kind.name.lowercase()})")
@@ -377,7 +391,7 @@ class WalletRepository(
             )
         }
         engine.startSync()
-        address.takeIf { it.isNotBlank() }?.let { resolvedAddress ->
+        address.takeIf { it.isNotBlank() && ownsKeys }?.let { resolvedAddress ->
             runCatching { onWalletAddress(resolvedAddress) }
         }
         log.info("wallet", "wallet created")
@@ -522,25 +536,40 @@ class WalletRepository(
         val result = engine.commit(prepared)
         when (result) {
             is WalletEngine.SendResult.Sent -> {
-                val record = TxRecord(
-                    txid = result.txid,
-                    direction = TxDirection.SENT,
-                    amountAtomic = prepared.amountAtomic,
-                    feeAtomic = result.feeAtomic,
-                    createdAtEpochMs = clock(),
-                    createdHeight = engine.snapshot.value.height,
-                    counterparty = prepared.to,
-                )
-                val journal = runCatching { store.appendJournal(record) }
-                    .getOrElse { _state.value.journal + record }
-                _state.update { it.copy(journal = TxJournalCodec.trim(journal), error = null) }
+                record(prepared, result.txid, result.feeAtomic, unconfirmed = false)
                 log.info("wallet", "payment broadcast, fee ${result.feeAtomic}")
                 SendOutcome.Ok(result.txid, result.feeAtomic, _state.value.journal)
+            }
+            is WalletEngine.SendResult.Unconfirmed -> {
+                record(prepared, result.txid, result.feeAtomic, unconfirmed = true)
+                log.warn("wallet", "payment may have been sent, the daemon did not confirm it")
+                SendOutcome.Unconfirmed(result.txid, result.message, _state.value.journal)
             }
             is WalletEngine.SendResult.Failed -> SendOutcome.Failed(
                 result.message ?: "The engine refused to send the payment.",
             )
         }
+    }
+
+    private suspend fun record(
+        prepared: WalletEngine.PreparedSend,
+        txid: String,
+        feeAtomic: Long,
+        unconfirmed: Boolean,
+    ) {
+        val record = TxRecord(
+            txid = txid,
+            direction = TxDirection.SENT,
+            amountAtomic = prepared.amountAtomic,
+            feeAtomic = feeAtomic,
+            createdAtEpochMs = clock(),
+            createdHeight = engine.snapshot.value.height,
+            counterparty = prepared.to,
+            unconfirmed = unconfirmed,
+        )
+        val journal = runCatching { store.appendJournal(record) }
+            .getOrElse { _state.value.journal + record }
+        _state.update { it.copy(journal = TxJournalCodec.trim(journal), error = null) }
     }
 
     suspend fun discard(prepared: WalletEngine.PreparedSend) {

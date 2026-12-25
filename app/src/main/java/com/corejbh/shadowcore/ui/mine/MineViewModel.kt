@@ -195,7 +195,7 @@ class MineViewModel(private val graph: AppGraph) : ViewModel() {
         }
         viewModelScope.launch {
             graph.wallet.state.collect { model ->
-                val primary = model.addresses[0] ?: model.meta?.address.orEmpty()
+                val primary = model.payoutAddress
                 _state.update { it.copy(walletPrimary = primary) }
             }
         }
