@@ -1,0 +1,7 @@
+1.0.3
+
+- A payment that was sent is never shown as failed. If the network's answer is missing, the app says so and keeps the transaction ID, so you do not pay twice.
+- Nodes that need a login work, and the transaction pool shows real data.
+- Mining rewards can no longer go to the address of a demo wallet.
+
+Installs over 1.0.2.
