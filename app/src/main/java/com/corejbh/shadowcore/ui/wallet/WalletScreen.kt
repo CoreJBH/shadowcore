@@ -505,7 +505,11 @@ private fun ActivityRow(record: TxRecord, state: WalletUiState) {
         }
         Column(Modifier.weight(1f).padding(start = 11.dp)) {
             Text(
-                if (sent) "Sent" else "Received",
+                when {
+                    record.unconfirmed -> "Not confirmed"
+                    sent -> "Sent"
+                    else -> "Received"
+                },
                 style = ScType.body(11.5f, Color(0xFFE8ECF4)),
             )
             Text(

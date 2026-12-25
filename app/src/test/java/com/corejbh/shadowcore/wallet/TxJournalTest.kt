@@ -31,6 +31,14 @@ class TxJournalTest {
     }
 
     @Test
+    fun anUnconfirmedPaymentKeepsThatMarkAndNeverCountsConfirmations() {
+        val unsure = record().copy(unconfirmed = true)
+        assertEquals(listOf(unsure), TxJournalCodec.decode(TxJournalCodec.encode(listOf(unsure))))
+        assertEquals(TxStage.PENDING, unsure.stage(unsure.createdHeight + 500))
+        assertEquals("NOT CONFIRMED", WalletFormat.stage(unsure, unsure.createdHeight + 500))
+    }
+
+    @Test
     fun aBrokenDocumentIsAnEmptyJournal() {
         assertEquals(emptyList<TxRecord>(), TxJournalCodec.decode(""))
         assertEquals(emptyList<TxRecord>(), TxJournalCodec.decode("{"))

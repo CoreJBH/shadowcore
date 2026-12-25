@@ -45,6 +45,9 @@ data class WalletUiState(
     val sendBusy: Boolean = false,
     val sendError: String? = null,
     val sentTxid: String? = null,
+    /** Set when the payment may have gone out but the node never confirmed it. */
+    val sentUnconfirmed: Boolean = false,
+    val sentDetail: String? = null,
 
     val createOpen: Boolean = false,
     val createStep: CreateStep = CreateStep.FORM,
@@ -271,10 +274,22 @@ class WalletViewModel(private val graph: AppGraph) : ViewModel() {
                             sendBusy = false,
                             sendStep = SendStep.SENT,
                             sentTxid = result.txid,
+                            sentUnconfirmed = false,
+                            sentDetail = null,
                             prepared = null,
                         )
                     }
                     refreshPrice()
+                }
+                is WalletRepository.SendOutcome.Unconfirmed -> _state.update {
+                    it.copy(
+                        sendBusy = false,
+                        sendStep = SendStep.SENT,
+                        sentTxid = result.txid,
+                        sentUnconfirmed = true,
+                        sentDetail = result.message,
+                        prepared = null,
+                    )
                 }
                 is WalletRepository.SendOutcome.Failed -> _state.update {
                     it.copy(sendBusy = false, sendError = result.message, prepared = null)
