@@ -79,7 +79,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch { graph.log.lines.collect { lines -> _state.update { it.copy(logs = lines) } } }
         viewModelScope.launch {
             graph.wallet.state.collect { model ->
-                _state.update { it.copy(walletPrimary = model.addresses[0] ?: model.meta?.address.orEmpty()) }
+                _state.update { it.copy(walletPrimary = model.payoutAddress) }
             }
         }
         refreshVault()

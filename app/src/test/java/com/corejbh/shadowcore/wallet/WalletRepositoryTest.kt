@@ -85,7 +85,12 @@ private class Harness(
 
     @Test
     fun createsAWalletStoresTheSecretAndLinksMining() = runTest {
-        val h = harness(this)
+        // The simulated engine, reporting itself as the real one.
+        val h = harness(this, wrap = { inner ->
+            object : WalletBackend by inner {
+                override val kind = BackendKind.NATIVE
+            }
+        })
         val created = h.repository.create("password1", "")
         assertTrue(created is WalletRepository.Created.Ok)
         val seed = (created as WalletRepository.Created.Ok).seed
@@ -112,6 +117,16 @@ private class Harness(
 
         // WALLET -> MINE: the address reached the link exactly once.
         assertEquals(listOf(meta.address), h.linked)
+        assertEquals(meta.address, model.payoutAddress)
+    }
+
+    @Test
+    fun aSimulatedWalletNeverBecomesTheMiningPayout() = runTest {
+        val h = harness(this)
+        h.repository.create("password1", "")
+        assertTrue(h.repository.state.value.meta!!.address.isNotBlank())
+        assertEquals("", h.repository.state.value.payoutAddress)
+        assertEquals(emptyList<String>(), h.linked)
     }
 
     @Test

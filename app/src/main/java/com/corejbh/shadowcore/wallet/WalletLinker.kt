@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
  *
  * The rule is small enough to state in one line: while the payout address is in
  * AUTO mode and the wallet has an address, the payout address is that address.
+ * A simulated wallet has none to offer: nobody holds the key to what it shows.
  * It is a separate object so the rule can be tested with two flows and a fake
  * writer, and so the wallet, MINE and SETTINGS can all stay unaware of each
  * other.
@@ -30,7 +31,7 @@ class WalletLinker(
             combine(settings, wallet) { current, model ->
                 Triple(
                     current.poolWalletAuto,
-                    model.addresses[0] ?: model.meta?.address,
+                    model.payoutAddress,
                     current.walletAddress,
                 )
             }.collect { (auto, walletAddress, stored) ->
